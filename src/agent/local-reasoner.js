@@ -1,11 +1,12 @@
 import { rankElements } from "./element-ranker.js";
 import { isDirectInstructionGoal, asksForImageFile, imageSaveLimit, screenshotRequest } from "./direct-instruction.js";
 import { unmetSteps } from "./instruction-steps.js";
+import { addressesStillToOpen, namedAddressFor, openedAddresses, closeTabRequest, openTabRequest, withoutNamedAddresses } from "./tab-operations.js";
 const OLLAMA_URL = process.env.COPILOT_OLLAMA_URL || "http://127.0.0.1:11434/api/chat";
 const MODEL = process.env.COPILOT_OLLAMA_MODEL || "qwen3:4b";
 
 const OPERATIONS = [
-  "click", "fill", "select", "check", "uncheck", "press", "switch_tab", "back", "right_click", "drag", "set_range", "scroll", "hover", "save_image", "screenshot", "request_evidence", "done"
+  "click", "fill", "select", "check", "uncheck", "press", "switch_tab", "back", "right_click", "drag", "set_range", "scroll", "hover", "save_image", "screenshot", "open_tab", "close_tab", "request_evidence", "done"
 ];
 
 function actionKey(action) {
@@ -369,7 +370,9 @@ export async function decideNextAction(
     !screenshotEntries.some(entry => entry.execution?.media?.verified === true) &&
     screenshotEntries.filter(entry => entry.execution?.verified === false).length < 2;
 
-  const catalog = buildCatalog(observation, rejectedActions, goal, task);
+  // The addresses a task opens in a new tab are not names of controls on the page.
+  const rankingTask = directMode ? withoutNamedAddresses(task) : task;
+  const catalog = buildCatalog(observation, rejectedActions, goal, rankingTask);
   const progressive = process.env.COPILOT_EVIDENCE_MODE !== "full";
   const overviewCatalog = progressive ? catalog.slice(0, 14) : catalog;
   let expandedScope = null;
@@ -386,7 +389,15 @@ export async function decideNextAction(
 
   // After a requested picture is saved, nothing may be left to act on; the
   // planner can still answer that the request is done.
+  // Tabs the instruction asks to open or close: the planner is offered only
+  // what the instruction names. Closing is offered for the tabs the agent marked
+  // closable (never the tab the run started on), and only when asked for.
+  const tabsToOpen = directMode
+    ? addressesStillToOpen(task, openedAddresses(history ?? [])) : [];
+  const tabsToClose = directMode && closeTabRequest(task) && availableTabs.length > 1
+    ? availableTabs.filter(tab => tab.closable === true) : [];
   if (catalog.length === 0 && otherTabs.length === 0 &&
+      tabsToOpen.length === 0 && tabsToClose.length === 0 &&
       savedPictures.length === 0 && clickedPictures.length === 0 &&
       screenshotRequest(task) === null &&
       !/\bscroll\b/i.test(task)) {
@@ -432,8 +443,16 @@ export async function decideNextAction(
     lastEntry.execution?.executionCompleted === true &&
     !lastEntry.execution?.errorCode &&
     normalizedControlName(lastEntry.targetLabel) === namedTarget;
+  // "Open <address> in a new tab": once every named address is open in a tab of
+  // its own (verified by the browser), the small planner keeps switching between
+  // tabs instead of answering. The completion verifier still decides.
+  const tabOpenDone = directMode && openTabRequest(task) !== null &&
+    addressesStillToOpen(task, openedAddresses(history ?? [])).length === 0 &&
+    lastEntry?.decision?.operation === "open_tab" &&
+    lastEntry.execution?.executionCompleted === true &&
+    lastEntry.execution?.verified !== false;
   if (onePart && rejectedCompletions.length === 0 &&
-      (pictureClicksDone || picturesFilesDone || screenshotDone || namedClickDone)) {
+      (pictureClicksDone || picturesFilesDone || screenshotDone || namedClickDone || tabOpenDone)) {
     return { ref: "", operation: "done", value: "" };
   }
   // "Click A, then click B": once every named step has its verified action, in
@@ -747,9 +766,9 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
                     : {}),
                   // Keys, slider positions and scroll directions are not
                   // private; typed text is never included.
-                  ...(directMode && ["press", "set_range", "scroll"].includes(
+                  ...(directMode && ["press", "set_range", "scroll", "open_tab"].includes(
                         item.decision?.operation)
-                    ? { value: String(item.decision?.value ?? "").slice(0, 20) }
+                    ? { value: String(item.decision?.value ?? "").slice(0, 80) }
                     : {}),
                   verified: item.execution?.verified,
                   targetLabel: item.targetLabel,
@@ -757,11 +776,27 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
                 })),
               // The user asked to scroll: say so where the planner looks
               // for what it can do, since scrolling has no element.
-              ...(directMode && /\bscroll/i.test(task) &&
-                  !rejectedActions.some(item => item.operation === "scroll")
-                ? { pageActions: [{ operation: "scroll", ref: "",
-                    value: "down | up | bottom | top" }] }
-                : {}),
+              ...(() => {
+                const actions = [
+                  ...(directMode && /\bscroll/i.test(task) &&
+                      !rejectedActions.some(item => item.operation === "scroll")
+                    ? [{ operation: "scroll", ref: "",
+                        value: "down | up | bottom | top" }] : []),
+                  // The address is the one the user named, to open in a new tab.
+                  ...tabsToOpen
+                    .filter(address => !rejectedActions.some(item =>
+                      item.operation === "open_tab" && item.value === address))
+                    .map(address => ({ operation: "open_tab", ref: "",
+                      value: address })),
+                  // The tab to close is named by its availableTabs ref.
+                  ...tabsToClose
+                    .filter(tab => !rejectedActions.some(item =>
+                      item.operation === "close_tab" && item.ref === tab.ref))
+                    .map(tab => ({ operation: "close_tab", ref: tab.ref,
+                      value: "" }))
+                ];
+                return actions.length > 0 ? { pageActions: actions } : {};
+              })(),
               ...(screenshotWanted
                 ? { screenshotAction: { operation: "screenshot", ref: "", value: "" } }
                 : {}),
@@ -831,7 +866,7 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
   // no value argument (notably switch_tab). Never normalize value for
   // fill/select/press or other value-bearing operations.
   const valueOptional = new Set([
-    "click", "switch_tab", "back", "check", "uncheck", "done"
+    "click", "switch_tab", "back", "check", "uncheck", "done", "close_tab"
   ]);
   if (
     valueOptional.has(decision.operation) &&
@@ -939,6 +974,36 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
     const direction = String(decision.value || '').trim().toLowerCase();
     return {ref:'', operation:'scroll',
       value:['down','up','bottom','top'].includes(direction) ? direction : 'down'};
+  }
+
+  if (decision.operation === "open_tab") {
+    // Only an address the user named, and only once.
+    const wanted = directMode
+      ? namedAddressFor(task, decision.value, openedAddresses(history ?? [])) : null;
+    if (!wanted || rejectedActions.some(action =>
+        action.operation === "open_tab" && action.value === wanted)) {
+      invalidDecisions.push({
+        decision,
+        reason: "A new tab can only open an address named in the instruction, once."
+      });
+      continue;
+    }
+    return { ref: "", operation: "open_tab", value: wanted };
+  }
+
+  if (decision.operation === "close_tab") {
+    // The planner sometimes puts the tab in "value"; either names an open tab.
+    const named = tabsToClose.find(tab => tab.ref === decision.ref) ??
+      tabsToClose.find(tab => tab.ref === String(decision.value ?? "").trim());
+    if (!named || rejectedActions.some(action =>
+        action.operation === "close_tab" && action.ref === named.ref)) {
+      invalidDecisions.push({
+        decision,
+        reason: "Tab cannot be closed: it is not offered in pageActions, or was already tried."
+      });
+      continue;
+    }
+    return { ref: named.ref, operation: "close_tab", value: "" };
   }
 
   if (decision.operation === "back") {

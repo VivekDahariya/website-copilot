@@ -44,6 +44,9 @@ const DONE = {
   'otp-wrong-code': async ({ page }) => { await page.goto(site.base + '/verify/done'); return {}; },
   'otp-no-entry': async ({ page }) => { await page.goto(site.base + '/verify/done'); return {}; },
   'key-twice': async ({ page }) => { await page.locator('#name').press('Tab'); await page.locator('#name').press('Tab'); return {}; },
+  'new-tab-open': async ({ page }) => { const tab = await page.context().newPage(); await tab.goto(site.base.replace('127.0.0.1', 'localhost') + '/about'); return {}; },
+  'new-tab-close': async ({ page }) => { const tab = await page.context().newPage(); await tab.goto(site.base.replace('127.0.0.1', 'localhost') + '/about'); await tab.close(); return {}; },
+  'new-tab-unreachable': async ({ page }) => { await page.context().newPage(); return {}; },
   'back-after-click': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); await page.goBack(); return {}; },
   'back-nothing': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); return {}; },
   'fill-all-fields': async ({ page }) => {
@@ -113,6 +116,12 @@ try {
     const onProducts = await fresh(byId['back-after-click']); await onProducts.getByRole('link', { name: 'Products' }).click();
     assert.equal(await truthOf(byId['back-after-click'], onProducts), false, 'still on Products is not having gone back');
     assert.equal(await truthOf(byId['select-only'], await (async () => { const p = await fresh(byId['select-only']); await p.selectOption('select[name=topic]', 'sales'); return p; })()), false);
+    const wrongTab = await fresh(byId['new-tab-open']); const other = await wrongTab.context().newPage();
+    await other.goto(site.base.replace('127.0.0.1', 'localhost') + '/pricing');
+    assert.equal(await truthOf(byId['new-tab-open'], wrongTab), false, 'a tab on another page is not the page asked for');
+    const stillOpen = await fresh(byId['new-tab-close']); const left = await stillOpen.context().newPage();
+    await left.goto(site.base.replace('127.0.0.1', 'localhost') + '/about');
+    assert.equal(await truthOf(byId['new-tab-close'], stillOpen), false, 'a tab left open is not a closed tab');
   }
   ok('wrong pages, wrong values and half answers are not accepted as the outcome');
 

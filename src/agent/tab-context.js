@@ -33,5 +33,5 @@ export function createTabContext(initialPage) {
     return page && !page.isClosed() ? page : null;
   }
 
-  return { describe, resolve };
+  return { describe, resolve, refOf: refFor };
 }

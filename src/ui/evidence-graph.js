@@ -11,7 +11,7 @@ import { join } from 'node:path';
 const scope = new AsyncLocalStorage();
 const KINDS = new Set(['form_state','visible_content','page_destination','visible_form',
   'element_count','paragraph_count','modal_closed','other']);
-const OPS = new Set(['fill','select','check','uncheck','click','press','switch_tab',
+const OPS = new Set(['fill','select','check','uncheck','click','press','switch_tab','open_tab','close_tab',
   'back','scroll','download','human_handover','other']);
 const PROOFS = new Set(['browser_element','action_receipt','human_handover',
   'confirmed_transition','previously_witnessed','verifier_boolean','unmatched']);

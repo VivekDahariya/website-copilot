@@ -77,6 +77,7 @@ import { recoverExplicitSubmitAction } from "./explicit-submit-recovery.js";
 import { verifySubmittedFormOutcome } from "./submission-outcome-evidence.js";
 import { evaluateGoalProgress } from "./goal-progress.js";
 import { assessPage } from "./content-policy.js";
+import { openTabRequest, closeTabRequest, namedAddressFor, openedAddresses, sameSite } from "./tab-operations.js";
 import {
   settleAsyncAction,
   isFinalizingAction
@@ -270,6 +271,7 @@ export async function runAgent(
   let rangeRejections = 0;
   let pageChangedRecoveries = 0;
   let screenshotFailures = 0;
+  let openTabFailures = 0;
   // Set after a login button was pressed; checked on the next observation.
   let pendingLoginCheck = null;
   let unavailableSelectRecoveries = 0;
@@ -397,7 +399,14 @@ export async function runAgent(
 
     const observation = browserBaseline.enrich({
       ...observationResult.observation,
-      availableTabs: await tabContext.describe(page)
+      availableTabs: await (async () => {
+        const tabs = await tabContext.describe(page);
+        // A tab can be closed on request, except the one the run started on.
+        return closeTabRequest(originalInstruction)
+          ? tabs.map(tab => ({ ...tab,
+              closable: tab.ref !== tabContext.refOf(originalAgentPage) }))
+          : tabs;
+      })()
     });
 
     // Content policy: every new page is checked before anything is done on it.
@@ -1014,6 +1023,100 @@ export async function runAgent(
             }
           });
 
+          tabSwitched = true;
+          break;
+        }
+
+        if (candidate.operation === "open_tab") {
+          // Only an address the user named, opened once, in a tab of its own.
+          const address = directMode ? namedAddressFor(
+            originalInstruction, candidate.value, openedAddresses(history)) : null;
+          if (!address || openTabFailures >= 2) {
+            rejectedActions.push(candidate);
+            continue;
+          }
+          const previousUrl = page.url();
+          emitAgentEvent("action_selected", {
+            ref: "", operation: "open_tab", targetLabel: new URL(address).host,
+            url: previousUrl
+          });
+          let opened = null;
+          try {
+            opened = await page.context().newPage();
+            await opened.goto(address, { waitUntil: "domcontentloaded", timeout: 20000 });
+          } catch (error) {
+            // A tab that never loaded is not kept: nothing was opened.
+            await opened?.close().catch(() => {});
+            openTabFailures += 1;
+            console.log("Rejected open_tab:", String(error?.message ?? error).split("\n")[0]);
+            rejectedActions.push(candidate);
+            continue;
+          }
+          await opened.bringToFront();
+          page = opened;
+          // Verified by the browser: the tab is open and is on the site asked for.
+          const reached = sameSite(opened.url(), address);
+          history.push({
+            step,
+            decision: { ref: "", operation: "open_tab", value: address },
+            targetLabel: new URL(address).host,
+            execution: {
+              operation: "open_tab", executionCompleted: true,
+              verified: reached, previousUrl, urlAfter: opened.url(),
+              tab: tabContext.refOf(opened)
+            }
+          });
+          emitAgentEvent("action_executed", {
+            ref: "", operation: "open_tab", executionCompleted: true,
+            verified: reached, url: opened.url()
+          });
+          tabSwitched = true;
+          break;
+        }
+
+        if (candidate.operation === "close_tab") {
+          const target = tabContext.resolve(candidate.ref);
+          const openTabs = page.context().pages().filter(item => !item.isClosed());
+          // Never the tab the run started on, never the last tab, only on request.
+          if (!directMode || !closeTabRequest(originalInstruction) || !target ||
+              target === originalAgentPage || openTabs.length < 2) {
+            rejectedActions.push(candidate);
+            continue;
+          }
+          const previousUrl = page.url();
+          const closedTitle = String(await target.title().catch(() => "") ||
+            target.url()).slice(0, 80);
+          emitAgentEvent("action_selected", {
+            ref: candidate.ref, operation: "close_tab", targetLabel: closedTitle,
+            url: previousUrl
+          });
+          // The tab in front moves to the one opened before it, as a browser does.
+          const index = openTabs.indexOf(target);
+          const next = target === page
+            ? (openTabs[index - 1] ?? openTabs.find(item => item !== target))
+            : page;
+          await target.close({ runBeforeUnload: false }).catch(() => {});
+          const remaining = page.context().pages().filter(item => !item.isClosed());
+          // Verified by the browser: that tab is gone and one fewer is open.
+          const gone = target.isClosed() && remaining.length === openTabs.length - 1;
+          if (gone) {
+            await next.bringToFront();
+            page = next;
+          }
+          history.push({
+            step,
+            decision: { ref: candidate.ref, operation: "close_tab", value: "" },
+            targetLabel: closedTitle,
+            execution: {
+              operation: "close_tab", executionCompleted: gone,
+              verified: gone, previousUrl, urlAfter: page.url(),
+              closedTab: candidate.ref, tabsOpen: remaining.length
+            }
+          });
+          emitAgentEvent("action_executed", {
+            ref: candidate.ref, operation: "close_tab", executionCompleted: gone,
+            verified: gone, url: page.url()
+          });
           tabSwitched = true;
           break;
         }

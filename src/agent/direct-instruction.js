@@ -1,5 +1,6 @@
 import { keyRequirements, keyShortfall, keysStillOwed, sameAddress, sequencedTargets, unmetSteps } from "./instruction-steps.js";
 import { navigationPartOf } from "./webpage-answer.js";
+import { closeTabRequest, openTabRequest, sameDestination, sameSite, withoutTabClose } from "./tab-operations.js";
 /**
  * Direct-instruction mode.
  *
@@ -604,7 +605,9 @@ export function verifyDirectCompletion({
 
   // Only what asks the browser to go somewhere has to show up as evidence.
   // The question a reader answers afterwards ("tell me its price") does not.
-  const words = tokens(splitInstruction(navigationPartOf(instruction)).positive);
+  // Closing a tab is proven by the browser's tabs (tab_operations_evidenced),
+  // not by the word "close" appearing on a page.
+  const words = tokens(splitInstruction(navigationPartOf(withoutTabClose(instruction))).positive);
   const missingWords = [...new Set(words.filter((word, index) => {
     if (NON_EVIDENCE_WORDS.has(word)) return false;
     // What kind of file was asked for is proven by the saved file itself,
@@ -666,8 +669,16 @@ export function verifyDirectCompletion({
   // "First / original / main tab" is the tab the run started on; "new /
   // second / other tab" is any tab opened since. Proven by which tab the
   // browser has in front, never by words on the page.
+  // Once the task closes a tab, only the tab named after that is where the
+  // run must end: "open it in a new tab, then close it" ends on no new tab.
+  const closeAt = closeTabRequest(positive)
+    ? positive.search(/\bclose\s+(?:(?:the|this|that|a|an)\s+)?(?:\w+\s+){0,2}?(?:browser\s+)?(?:tab|window)\b/i)
+    : -1;
   const tabMentions = [...positive.matchAll(
-    /\b(first|original|previous|main|starting|initial|new|second|other|opened|newly\s+opened)\s+(?:browser\s+)?(?:tab|window)\b/gi)];
+    /\b(first|original|previous|main|starting|initial|new|second|other|opened|newly\s+opened)\s+(?:browser\s+)?(?:tab|window)\b/gi)]
+    .filter(mention => closeAt < 0 || mention.index > closeAt + 4)
+    .filter(mention => !/\bclose\s+(?:(?:the|this|that|a|an)\s+)?$/i
+      .test(positive.slice(Math.max(0, mention.index - 20), mention.index)));
   const lastTab = tabMentions.at(-1)?.[1]?.toLowerCase() ?? null;
   const wantsStartTab = lastTab
     ? /^(?:first|original|previous|main|starting|initial)$/.test(lastTab) : null;
@@ -703,7 +714,7 @@ export function verifyDirectCompletion({
   // searched the web and the page it opened is about X by its own address,
   // title or headings. Only that search is treated as done; every other
   // requested change still needs its own verified action.
-  const changeText = arrivedByDiscovery === true
+  const changeText = withoutTabClose(arrivedByDiscovery === true
     ? positive.replace(
         /\bsearch(?:\s+(?:for|up))?\s+((?:(?!\b(?:and|then)\b|[,.;:])[\s\S]){1,60})/gi,
         (clause, subject) => {
@@ -713,7 +724,45 @@ export function verifyDirectCompletion({
             subjectWords.every(word => identity.has(stem(word)))
             ? " " : clause;
         })
-    : positive;
+    : positive);
+
+  // A page the task asks to open in a new tab needs the tab opened by a
+  // verified action, on the site named; a tab it asks to close needs a verified
+  // close. The browser, not the model's word, says whether either happened.
+  const toOpen = openTabRequest(positive)?.addresses ?? [];
+  const notOpened = toOpen.filter(address => !done.some(entry =>
+    entry.decision?.operation === "open_tab" &&
+    sameDestination(entry.decision.value, address) &&
+    sameSite(entry.execution?.urlAfter, address)));
+  const closeAsked = closeTabRequest(positive);
+  const tabsDone = record("tab_operations_evidenced",
+    notOpened.length === 0 && (!closeAsked ||
+      done.some(entry => entry.decision?.operation === "close_tab")),
+    notOpened.length ? { notOpened } : undefined);
+  relevant("tab_operations_evidenced", toOpen.length > 0 || closeAsked);
+  // A task that asks only for tab operations does not accept other changes to
+  // the pages: a click or a typed value nobody asked for is a side effect.
+  const tabOnly = (toOpen.length > 0 || closeAsked) &&
+    !REQUIRED_OPERATIONS.some(([pattern]) => pattern.test(changeText));
+  const sideEffects = tabOnly
+    ? done.filter(entry => CHANGE_OPERATIONS.has(entry.decision?.operation))
+    : [];
+  const tabsDoneOnly = record("tab_only_task_changed_nothing_else", sideEffects.length === 0,
+    sideEffects.length ? { operations: sideEffects.map(entry =>
+      `${entry.decision.operation} ${entry.targetLabel ?? ""}`.trim()) } : undefined);
+  relevant("tab_only_task_changed_nothing_else", tabOnly);
+  if (!tabsDoneOnly) {
+    return fail(
+      "The task asked only for tab operations, but the run also changed a page: " +
+      sideEffects.map(entry => `${entry.decision.operation} ${entry.targetLabel ?? ""}`.trim()).join(", ") + ".",
+      { operations: sideEffects.map(entry => entry.decision.operation) });
+  }
+  if (!tabsDone) {
+    return fail(notOpened.length
+      ? `A new tab was asked for but no verified action opened ${notOpened.join(", ")}.`
+      : "A tab was asked to be closed but no verified action closed one.",
+      notOpened.length ? { missing: notOpened } : undefined);
+  }
 
   const unmetChange = REQUIRED_OPERATIONS.find(([pattern, accepted]) =>
     pattern.test(changeText) &&

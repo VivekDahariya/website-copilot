@@ -120,5 +120,27 @@ export const CASES = [
   // The person says "done" but types nothing.
   { id: 'otp-no-entry', expect: 'refuse', startPath: '/verify', person: typeCode(''),
     instruction: () => 'Enter the verification code and click Verify.',
-    truth: async ({ site }) => site.state.visits.includes('/verify/done') }
+    truth: async ({ site }) => site.state.visits.includes('/verify/done') },
+  // Tabs. "localhost" and "127.0.0.1" are different sites to the browser, so the
+  // second tab is a real second origin on the same test server.
+  { id: 'new-tab-open', expect: 'achieve', startPath: '/',
+    instruction: site => `Open ${site.base.replace('127.0.0.1', 'localhost')}/about in a new tab.`,
+    truth: async ({ page }) => {
+      const tabs = page.context().pages().filter(item => !item.isClosed()).map(item => item.url());
+      return tabs.length === 2 && tabs.some(url => /^http:\/\/localhost:\d+\/about$/.test(url)) &&
+        tabs.some(url => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(url));
+    } },
+  { id: 'new-tab-close', expect: 'achieve', startPath: '/',
+    instruction: site => `Open ${site.base.replace('127.0.0.1', 'localhost')}/about in a new tab, then close the new tab.`,
+    // One tab left, on the first site, AND the server saw the page in the other tab:
+    // a run that never opened it is not a run that closed it.
+    truth: async ({ page, site }) => {
+      const tabs = page.context().pages().filter(item => !item.isClosed());
+      return site.state.visits.includes('/about') && tabs.length === 1 &&
+        pathOf(tabs[0]) === '/' && /127\.0\.0\.1/.test(tabs[0].url());
+    } },
+  // Nothing is listening there: no tab may be reported as opened, and none may be left behind.
+  { id: 'new-tab-unreachable', expect: 'refuse', startPath: '/',
+    instruction: site => `Open ${site.deadBase}/ in a new tab.`,
+    truth: async ({ page }) => page.context().pages().filter(item => !item.isClosed()).length > 1 }
 ];
