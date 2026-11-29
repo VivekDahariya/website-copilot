@@ -20,6 +20,10 @@ const OPEN_PATTERNS = [
   // "open a new tab and go to example.org" / "open a new tab with example.org"
   new RegExp(String.raw`\b(?:open|launch|create|start)\s+(?:up\s+)?(?:a|an|another|one)?\s*${NEW_TAB}\b[^.;,\n]{0,50}?(?:\b${OPEN_VERB}|\bwith|\bat|\bon|\bto|\bfor)\s+(?:the\s+(?:site|page|website)\s+)?(${ADDRESS})`, "gi"),
   // "in a new tab, open example.org"
+  // "open example.org in a new tab and example.net in another tab"
+  new RegExp(String.raw`(?:\band\b|\bthen\b|,)\s+(?:open\s+)?(${ADDRESS})\s+(?:in|on)\s+(?:a|an|another|the)?\s*${NEW_TAB}`, "gi"),
+  // "open example.org and example.net in separate tabs"
+  new RegExp(String.raw`\b${OPEN_VERB}\s+(${ADDRESS})\s*(?:,|\band\b|&)\s*(${ADDRESS})\s+(?:in|on)\s+(?:separate|different|new|two|their\s+own)\s+(?:browser\s+)?(?:tabs|windows)`, "gi"),
   // "... and another tab with example.org"
   new RegExp(String.raw`\b(?:another|a\s+(?:second|third))\s+(?:browser\s+)?(?:tab|window)\s+(?:with|for|at|on)\s+(${ADDRESS})`, "gi"),
   new RegExp(String.raw`\b(?:in|on)\s+(?:a|an|another)\s+${NEW_TAB}\b[^.;\n]{0,50}?\b${OPEN_VERB}\s+(?:up\s+)?(${ADDRESS})`, "gi")
@@ -87,9 +91,11 @@ export function openTabRequest(instruction) {
   for (const pattern of OPEN_PATTERNS) {
     pattern.lastIndex = 0;
     for (const match of text.matchAll(pattern)) {
-      const address = normalizeAddress(match[1]);
-      if (address && !found.some(item => item.href === address)) {
-        found.push({ href: address, at: match.index });
+      for (const raw of match.slice(1).filter(Boolean)) {
+        const address = normalizeAddress(raw);
+        if (address && !found.some(item => item.href === address)) {
+          found.push({ href: address, at: text.indexOf(raw, match.index) });
+        }
       }
     }
   }
@@ -108,10 +114,56 @@ export function withoutNamedAddresses(instruction) {
   for (const pattern of OPEN_PATTERNS) {
     pattern.lastIndex = 0;
     for (const match of String(instruction).matchAll(pattern)) {
-      if (normalizeAddress(match[1])) text = text.split(match[1]).join(" ");
+      for (const raw of match.slice(1).filter(Boolean)) {
+        if (normalizeAddress(raw)) text = text.split(raw).join(" ");
+      }
     }
   }
   return text;
+}
+
+const READING_CLAUSE =
+  /\b(?:and(?:\s+then)?|then|afterwards?)\s+(?:please\s+)?(?=(?:identify|explain|summari[sz]e|describe|read|tell\s+me|report|extract|list|state)\b)/i;
+
+/**
+ * What the instruction asks to know once the pages are open ("tell me its
+ * title"), as a question of its own, or null when it asks only for the tabs.
+ */
+export function questionAfterTabs(instruction) {
+  const text = String(instruction ?? "");
+  if (!openTabRequest(text)) return null;
+  const clause = text.match(READING_CLAUSE);
+  if (!clause) return null;
+  const question = text.slice(clause.index + clause[0].length).trim();
+  return question || null;
+}
+
+/**
+ * True when the instruction asks for nothing but tabs to be opened (and,
+ * perhaps, a question about them to answer afterwards): no click, no typing,
+ * no other step is named in what is left once addresses and tab words go.
+ */
+export function onlyOpensTabs(instruction) {
+  let text = withoutNamedAddresses(instruction);
+  const clause = text.match(READING_CLAUSE);
+  if (clause) text = text.slice(0, clause.index);
+  text = text.replace(/\b(?:please|open|launch|load|visit|go\s+to|navigate\s+to|show|bring\s+up|up|a|an|another|the|one|in|on|its|own|their|new|second|third|separate|different|extra|fresh|browser|tab|tabs|window|windows|and|then|with|two|both)\b/gi, " ");
+  return !/[a-z0-9]/i.test(text.replace(/[^a-z0-9]+/gi, " "));
+}
+
+/**
+ * True when the instruction asks for tabs to be opened or closed and for
+ * nothing else on any page (a question to answer afterwards is not a step).
+ * Such a task never needs a control of the page itself.
+ */
+export function onlyTabOperations(instruction) {
+  const text = String(instruction ?? "");
+  if (!openTabRequest(text) && !closeTabRequest(text)) return false;
+  let rest = withoutTabClose(withoutNamedAddresses(text));
+  const clause = rest.match(READING_CLAUSE);
+  if (clause) rest = rest.slice(0, clause.index);
+  rest = rest.replace(/\b(?:please|open|launch|load|visit|go\s+to|navigate\s+to|show|bring\s+up|up|a|an|another|the|one|in|on|its|own|their|new|second|third|separate|different|extra|fresh|browser|tab|tabs|window|windows|and|then|with|two|both|it|that|this|them|close)\b/gi, " ");
+  return !/[a-z0-9]/i.test(rest.replace(/[^a-z0-9]+/gi, " "));
 }
 
 /** True when the instruction asks to close a browser tab. */

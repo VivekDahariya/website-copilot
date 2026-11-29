@@ -6,6 +6,8 @@ import { buildVerifiedDiscoveredNavigationGoal } from "./discovered-navigation-g
 import { createExplicitTabWorkflow } from "./explicit-tab-workflow.js";
 import { isExplicitPdfDownloadRequest } from "./pdf-download-identity.js";
 import { assessTask, assessPage } from "./content-policy.js";
+import { openTabRequest } from "./tab-operations.js";
+import { readOpenedTabs } from "./tab-reading.js";
 import {
   isDirectInstructionEnabled,
   extractStatedPassword,
@@ -275,6 +277,15 @@ export async function executeNaturalLanguageTask(
   // only AFTER the destination was independently verified by the browser.
   const navigationReadingRequested =
     isNavigationThenReadingTask(instruction) && !isReadOnlyQuestion(instruction);
+
+  // Pages the task opened in tabs of their own are each read where they are open.
+  if (navigationReadingRequested && execution.status === "verified_complete" &&
+      openTabRequest(instruction) !== null) {
+    return {
+      ...(await readOpenedTabs(page, instruction, execution, { answerOptions: options.answerOptions })),
+      interpretedTask: task
+    };
+  }
 
   if (navigationReadingRequested && execution.status === "verified_complete") {
     const conditions = task.goal?.type === "all_of"

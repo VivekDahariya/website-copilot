@@ -46,6 +46,8 @@ const DONE = {
   'key-twice': async ({ page }) => { await page.locator('#name').press('Tab'); await page.locator('#name').press('Tab'); return {}; },
   'new-tab-open': async ({ page }) => { const tab = await page.context().newPage(); await tab.goto(site.base.replace('127.0.0.1', 'localhost') + '/about'); return {}; },
   'new-tab-close': async ({ page }) => { const tab = await page.context().newPage(); await tab.goto(site.base.replace('127.0.0.1', 'localhost') + '/about'); await tab.close(); return {}; },
+  'new-tab-answer': async () => ({ answer: 'The company was founded in Lisbon.' }),
+  'new-tab-two-answers': async () => ({ answer: 'localhost: About Acme\n\nlocalhost: Pricing' }),
   'new-tab-unreachable': async ({ page }) => { await page.context().newPage(); return {}; },
   'back-after-click': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); await page.goBack(); return {}; },
   'back-nothing': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); return {}; },

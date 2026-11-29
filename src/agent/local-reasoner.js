@@ -1,7 +1,7 @@
 import { rankElements } from "./element-ranker.js";
 import { isDirectInstructionGoal, asksForImageFile, imageSaveLimit, screenshotRequest } from "./direct-instruction.js";
 import { unmetSteps } from "./instruction-steps.js";
-import { addressesStillToOpen, namedAddressFor, openedAddresses, closeTabRequest, openTabRequest, withoutNamedAddresses } from "./tab-operations.js";
+import { addressesStillToOpen, namedAddressFor, openedAddresses, closeTabRequest, openTabRequest, onlyOpensTabs, onlyTabOperations, withoutNamedAddresses } from "./tab-operations.js";
 const OLLAMA_URL = process.env.COPILOT_OLLAMA_URL || "http://127.0.0.1:11434/api/chat";
 const MODEL = process.env.COPILOT_OLLAMA_MODEL || "qwen3:4b";
 
@@ -372,7 +372,15 @@ export async function decideNextAction(
 
   // The addresses a task opens in a new tab are not names of controls on the page.
   const rankingTask = directMode ? withoutNamedAddresses(task) : task;
-  const catalog = buildCatalog(observation, rejectedActions, goal, rankingTask);
+  // A task that asks only for tabs to be opened or closed never needs a control
+  // of the page: while a tab operation is still to be done, the page's own
+  // controls are not offered (the verifier refuses a click in such a task anyway).
+  const tabOperationPending = directMode && onlyTabOperations(task) && (
+    addressesStillToOpen(task, openedAddresses(history ?? [])).length > 0 ||
+    (closeTabRequest(task) && (observation.availableTabs ?? []).some(tab => tab.closable === true)));
+  const catalog = tabOperationPending
+    ? []
+    : buildCatalog(observation, rejectedActions, goal, rankingTask);
   const progressive = process.env.COPILOT_EVIDENCE_MODE !== "full";
   const overviewCatalog = progressive ? catalog.slice(0, 14) : catalog;
   let expandedScope = null;
@@ -447,12 +455,13 @@ export async function decideNextAction(
   // its own (verified by the browser), the small planner keeps switching between
   // tabs instead of answering. The completion verifier still decides.
   const tabOpenDone = directMode && openTabRequest(task) !== null &&
+    onlyOpensTabs(task) && rejectedCompletions.length === 0 &&
     addressesStillToOpen(task, openedAddresses(history ?? [])).length === 0 &&
     lastEntry?.decision?.operation === "open_tab" &&
     lastEntry.execution?.executionCompleted === true &&
     lastEntry.execution?.verified !== false;
-  if (onePart && rejectedCompletions.length === 0 &&
-      (pictureClicksDone || picturesFilesDone || screenshotDone || namedClickDone || tabOpenDone)) {
+  if (tabOpenDone || (onePart && rejectedCompletions.length === 0 &&
+      (pictureClicksDone || picturesFilesDone || screenshotDone || namedClickDone))) {
     return { ref: "", operation: "done", value: "" };
   }
   // "Click A, then click B": once every named step has its verified action, in

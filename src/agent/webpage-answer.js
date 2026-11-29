@@ -1,4 +1,5 @@
 import {answerTableRow34G} from "./table-row-answer-34G.js";
+import { openTabRequest } from "./tab-operations.js";
 import {
   extractStructuredEnumeration,
   requestedExplanationCount,
@@ -91,8 +92,11 @@ export function isNavigationThenReadingTask(instruction) {
     /\b(?:download|upload|submit|send|publish|fill|type|enter|select|change|modify|delete|remove|purchase|buy|save|export|register|sign\s+in|log\s+in|pay|checkout|post|book)\b/i.test(positive);
   const tabWorkflow =
     /\b(?:new\s+tab|new\s+window|switch\s+tabs?|return\s+to\s+(?:the\s+)?original\s+tab)\b/i.test(positive);
+  // Opening named pages in new tabs and then asking about them is a reading
+  // task too: the pages are read once the browser shows them open. Tab
+  // workflows that follow a link or switch tabs stay out.
   return startsWithNavigation && asksForAnswerAfter &&
-    !requiresWrite && !tabWorkflow;
+    !requiresWrite && (!tabWorkflow || openTabRequest(positive) !== null);
 }
 
 // The part of a navigation-then-reading request that asks the browser to GO

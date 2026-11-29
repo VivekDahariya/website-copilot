@@ -139,6 +139,13 @@ export const CASES = [
       return site.state.visits.includes('/about') && tabs.length === 1 &&
         pathOf(tabs[0]) === '/' && /127\.0\.0\.1/.test(tabs[0].url());
     } },
+  // A question about pages opened in tabs: each tab is read where it is open.
+  { id: 'new-tab-answer', expect: 'achieve', startPath: '/',
+    instruction: site => `Open ${site.base.replace('127.0.0.1', 'localhost')}/about in a new tab and tell me which city the company was founded in.`,
+    truth: async ({ result }) => /lisbon/i.test(text(result)) },
+  { id: 'new-tab-two-answers', expect: 'achieve', startPath: '/',
+    instruction: site => { const base = site.base.replace('127.0.0.1', 'localhost'); return `Open ${base}/about in a new tab and ${base}/pricing in another tab, then tell me the main heading of each page.`; },
+    truth: async ({ result }) => /about acme/i.test(text(result)) && /pricing/i.test(text(result)) },
   // Nothing is listening there: no tab may be reported as opened, and none may be left behind.
   { id: 'new-tab-unreachable', expect: 'refuse', startPath: '/',
     instruction: site => `Open ${site.deadBase}/ in a new tab.`,
