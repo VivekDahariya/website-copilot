@@ -49,6 +49,10 @@ const DONE = {
   'new-tab-answer': async () => ({ answer: 'The company was founded in Lisbon.' }),
   'new-tab-two-answers': async () => ({ answer: 'localhost: About Acme\n\nlocalhost: Pricing' }),
   'new-tab-unreachable': async ({ page }) => { await page.context().newPage(); return {}; },
+  'note-on-page': async ({ page }) => ({ notes: [{ text: 'help@acme.test', url: page.url() }] }),
+  'note-carry': async ({ page }) => ({ notes: [{ text: 'Acme Studio', url: page.url() }, { text: 'founded in 1998', url: site.base + '/about' }] }),
+  'note-secret': async ({ page }) => ({ notes: [{ text: 'tulip-77-xray', url: page.url() }] }),
+  'note-missing': async ({ page }) => ({ notes: [{ text: 'Acme was founded in 1998', url: page.url() }] }),
   'back-after-click': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); await page.goBack(); return {}; },
   'back-nothing': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); return {}; },
   'fill-all-fields': async ({ page }) => {
@@ -67,7 +71,7 @@ async function fresh(testCase) {
 
 try {
   // ---- the site itself ----
-  for (const path of ['/', '/products', '/products/widget', '/products/gadget', '/about', '/pricing', '/contact', '/account', '/resources', '/docs/guide', '/press', '/press/annual-report', '/verify', '/verify/done', '/controls/slider', '/controls/menu', '/controls/menu/contact-desk', '/controls/board', '/controls/context', '/controls/long', '/controls/keys']) {
+  for (const path of ['/', '/products', '/products/widget', '/products/gadget', '/about', '/pricing', '/contact', '/account', '/resources', '/docs/guide', '/vault', '/press', '/press/annual-report', '/verify', '/verify/done', '/controls/slider', '/controls/menu', '/controls/menu/contact-desk', '/controls/board', '/controls/context', '/controls/long', '/controls/keys']) {
     assert.equal((await fetch(site.base + path)).status, 200, path);
   }
   assert.equal((await fetch(site.base + '/nothing')).status, 404);
@@ -121,6 +125,9 @@ try {
     const wrongTab = await fresh(byId['new-tab-open']); const other = await wrongTab.context().newPage();
     await other.goto(site.base.replace('127.0.0.1', 'localhost') + '/pricing');
     assert.equal(await truthOf(byId['new-tab-open'], wrongTab), false, 'a tab on another page is not the page asked for');
+    assert.equal(await truthOf(byId['note-on-page'], await fresh(byId['note-on-page']), { notes: [{ text: 'help@acme.test', url: site.base + '/pricing' }] }), false, 'a note from another page is not a note from this page');
+    assert.equal(await truthOf(byId['note-on-page'], await fresh(byId['note-on-page']), { notes: [{ text: 'sales@acme.test', url: site.base + '/docs/guide' }] }), false, 'a note of text the page does not show is not the note asked for');
+    assert.equal(await truthOf(byId['note-carry'], await fresh(byId['note-carry']), { notes: [{ text: 'Acme Studio', url: site.base + '/' }] }), false, 'half of the notes are not both notes');
     const stillOpen = await fresh(byId['new-tab-close']); const left = await stillOpen.context().newPage();
     await left.goto(site.base.replace('127.0.0.1', 'localhost') + '/about');
     assert.equal(await truthOf(byId['new-tab-close'], stillOpen), false, 'a tab left open is not a closed tab');

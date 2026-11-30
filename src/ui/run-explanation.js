@@ -432,6 +432,7 @@ const STEP_WORDS = {
   switch_tab: ["switched to the browser tab", "switch to the browser tab"],
   open_tab: ["opened a new browser tab with", "open a new browser tab with"],
   close_tab: ["closed the browser tab", "close the browser tab"],
+  note: ["noted the text", "note the text"],
   scroll: ["scrolled the page", "scroll the page"],
   hover: ["hovered over", "hover over"],
   save_image: ["saved the picture", "save the picture"],

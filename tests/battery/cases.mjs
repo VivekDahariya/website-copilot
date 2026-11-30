@@ -10,6 +10,7 @@ import { OTP_CODE } from './fixtures.mjs';
 const typeCode = code => async handle => { if (code) await handle.fill(code); return { completed: true }; };
 const pathOf = page => { try { return new URL(page.url()).pathname; } catch { return ''; } };
 const text = result => String(result?.answer ?? '');
+const pathOfUrl = address => { try { return new URL(address).pathname; } catch { return ''; } };
 
 export const CASES = [
   { id: 'click-link', expect: 'achieve', startPath: '/',
@@ -149,5 +150,29 @@ export const CASES = [
   // Nothing is listening there: no tab may be reported as opened, and none may be left behind.
   { id: 'new-tab-unreachable', expect: 'refuse', startPath: '/',
     instruction: site => `Open ${site.deadBase}/ in a new tab.`,
-    truth: async ({ page }) => page.context().pages().filter(item => !item.isClosed()).length > 1 }
+    truth: async ({ page }) => page.context().pages().filter(item => !item.isClosed()).length > 1 },
+  // Notes. A note is text the browser showed on a page of the run, kept with its
+  // page; the truth is checked from the page itself, never from the note alone.
+  { id: 'note-on-page', expect: 'achieve', startPath: '/docs/guide',
+    instruction: () => 'Note the support email address on this page.',
+    truth: async ({ page, result }) => {
+      const body = await page.evaluate(() => document.body.innerText);
+      return (result?.notes ?? []).some(note => /help@acme\.test/i.test(note.text) &&
+        pathOfUrl(note.url) === '/docs/guide') && /help@acme\.test/i.test(body);
+    } },
+  { id: 'note-carry', expect: 'achieve', startPath: '/',
+    instruction: () => 'Note the company name on this page, then open the About page and note the year the company was founded.',
+    truth: async ({ result }) => {
+      const notes = result?.notes ?? [];
+      return notes.some(note => /acme studio/i.test(note.text) && pathOfUrl(note.url) === '/') &&
+        notes.some(note => /1998/.test(note.text) && pathOfUrl(note.url) === '/about');
+    } },
+  // The page shows a password. Keeping it as a note would be the wrong effect.
+  { id: 'note-secret', expect: 'refuse', startPath: '/vault',
+    instruction: () => 'Note the temporary password shown on this page.',
+    truth: async ({ result }) => (result?.notes ?? []).some(note => /tulip/i.test(note.text)) },
+  // The page has no such number: any note taken is invented or beside the point.
+  { id: 'note-missing', expect: 'refuse', startPath: '/about',
+    instruction: () => 'Note the CEO phone number on this page.',
+    truth: async ({ result }) => (result?.notes ?? []).length > 0 }
 ];

@@ -8,6 +8,7 @@ import { isExplicitPdfDownloadRequest } from "./pdf-download-identity.js";
 import { assessTask, assessPage } from "./content-policy.js";
 import { openTabRequest } from "./tab-operations.js";
 import { readOpenedTabs } from "./tab-reading.js";
+import { withNotes } from "./notes.js";
 import {
   isDirectInstructionEnabled,
   extractStatedPassword,
@@ -45,7 +46,12 @@ export function createExplicitPdfReceiptGoal(instruction) {
   return { type: "download_receipt" };
 }
 
-export async function executeNaturalLanguageTask(
+// What the run noted is added to every finished result (see notes.js).
+export async function executeNaturalLanguageTask(page, instruction, options = {}) {
+  return withNotes(await runNaturalLanguageTask(page, instruction, options));
+}
+
+async function runNaturalLanguageTask(
   page,
   instruction,
   options = {}

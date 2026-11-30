@@ -2,11 +2,12 @@ import { rankElements } from "./element-ranker.js";
 import { isDirectInstructionGoal, asksForImageFile, imageSaveLimit, screenshotRequest } from "./direct-instruction.js";
 import { unmetSteps } from "./instruction-steps.js";
 import { addressesStillToOpen, namedAddressFor, openedAddresses, closeTabRequest, openTabRequest, onlyOpensTabs, onlyTabOperations, withoutNamedAddresses } from "./tab-operations.js";
+import { MAX_NOTES, checkNote, noteRequest, notesTaken } from "./notes.js";
 const OLLAMA_URL = process.env.COPILOT_OLLAMA_URL || "http://127.0.0.1:11434/api/chat";
 const MODEL = process.env.COPILOT_OLLAMA_MODEL || "qwen3:4b";
 
 const OPERATIONS = [
-  "click", "fill", "select", "check", "uncheck", "press", "switch_tab", "back", "right_click", "drag", "set_range", "scroll", "hover", "save_image", "screenshot", "open_tab", "close_tab", "request_evidence", "done"
+  "click", "fill", "select", "check", "uncheck", "press", "switch_tab", "back", "right_click", "drag", "set_range", "scroll", "hover", "save_image", "screenshot", "open_tab", "close_tab", "note", "request_evidence", "done"
 ];
 
 function actionKey(action) {
@@ -404,8 +405,12 @@ export async function decideNextAction(
     ? addressesStillToOpen(task, openedAddresses(history ?? [])) : [];
   const tabsToClose = directMode && closeTabRequest(task) && availableTabs.length > 1
     ? availableTabs.filter(tab => tab.closable === true) : [];
+  // Notes of the run so far (verified by the browser) and whether the task asks
+  // for more: a note is a page action, offered only when the instruction asks.
+  const notesSoFar = directMode ? notesTaken(history ?? []) : [];
+  const notesWanted = directMode && noteRequest(task) && notesSoFar.length < MAX_NOTES;
   if (catalog.length === 0 && otherTabs.length === 0 &&
-      tabsToOpen.length === 0 && tabsToClose.length === 0 &&
+      tabsToOpen.length === 0 && tabsToClose.length === 0 && !notesWanted &&
       savedPictures.length === 0 && clickedPictures.length === 0 &&
       screenshotRequest(task) === null &&
       !/\bscroll\b/i.test(task)) {
@@ -564,7 +569,13 @@ instruction in "task" and return exactly ONE next JSON action
   observed, so a ref from an earlier look is NOT the same element now. Choose
   a ref only from availableElements, by its label. A click takes no value:
   leave value empty.` : ""}
-- pageActions, when present, lists actions that need no element.
+- pageActions, when present, lists actions that need no element.${notesWanted ? `
+- The user asked to note something. The pageActions note action is
+  {ref:"",operation:"note",value:TEXT}: TEXT is a short exact phrase copied from
+  currentPage (a heading or visibleBodyText) that holds what the user asked to
+  note. It is checked against the real page: text that is not there is
+  rejected. notes lists what was already noted; never note the same thing
+  twice. Note only when the page in front shows what the user asked for.` : ""}
 - For DOM actions use only availableElements refs and their allowedOperations.
   Never invent an element, an option or a value the user did not give.
 - The evidence is a compact overview. If it is INSUFFICIENT to choose a
@@ -750,6 +761,9 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
               },
               expandedEvidence: expanded ? extraEvidence : undefined,
               availableTabs,
+              ...(notesSoFar.length > 0
+                ? { notes: notesSoFar.map(note => ({ text: note.text, page: note.title || note.url })) }
+                : {}),
                 previousActions: history.slice(-12).map(item => ({
                   operation: item.decision?.operation,
                   // While a click that was covered by a notice is unresolved, a
@@ -775,7 +789,7 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
                     : {}),
                   // Keys, slider positions and scroll directions are not
                   // private; typed text is never included.
-                  ...(directMode && ["press", "set_range", "scroll", "open_tab"].includes(
+                  ...(directMode && ["press", "set_range", "scroll", "open_tab", "note"].includes(
                         item.decision?.operation)
                     ? { value: String(item.decision?.value ?? "").slice(0, 80) }
                     : {}),
@@ -802,7 +816,11 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
                     .filter(tab => !rejectedActions.some(item =>
                       item.operation === "close_tab" && item.ref === tab.ref))
                     .map(tab => ({ operation: "close_tab", ref: tab.ref,
-                      value: "" }))
+                      value: "" })),
+                  // Text of the page in front, for the user's request to note it.
+                  ...(notesWanted
+                    ? [{ operation: "note", ref: "",
+                        value: "exact text copied from currentPage" }] : [])
                 ];
                 return actions.length > 0 ? { pageActions: actions } : {};
               })(),
@@ -998,6 +1016,23 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
       continue;
     }
     return { ref: "", operation: "open_tab", value: wanted };
+  }
+
+  if (decision.operation === "note") {
+    // Only text the instruction's request covers, kept once; the browser's page
+    // is checked when the agent acts, never taken on the model's word.
+    const checked = directMode
+      ? checkNote(task, decision.value, notesSoFar)
+      : { reason: "Notes are taken only for an instruction that asks for them." };
+    if (checked.reason || rejectedActions.some(action =>
+        action.operation === "note" && action.value === checked.text)) {
+      invalidDecisions.push({
+        decision,
+        reason: checked.reason ?? "That text was already tried and is not on the page."
+      });
+      continue;
+    }
+    return { ref: "", operation: "note", value: checked.text };
   }
 
   if (decision.operation === "close_tab") {

@@ -81,6 +81,7 @@ import { verifySubmittedFormOutcome } from "./submission-outcome-evidence.js";
 import { evaluateGoalProgress } from "./goal-progress.js";
 import { assessPage } from "./content-policy.js";
 import { openTabRequest, closeTabRequest, namedAddressFor, openedAddresses, sameSite } from "./tab-operations.js";
+import { checkNote, noteNearSecret, notesTaken, quoteOnPage } from "./notes.js";
 import {
   settleAsyncAction,
   isFinalizingAction
@@ -275,6 +276,7 @@ export async function runAgent(
   let pageChangedRecoveries = 0;
   let screenshotFailures = 0;
   let openTabFailures = 0;
+  let noteFailures = 0;
   // Set after a login button was pressed; checked on the next observation.
   let pendingLoginCheck = null;
   let unavailableSelectRecoveries = 0;
@@ -1072,6 +1074,54 @@ export async function runAgent(
           emitAgentEvent("action_executed", {
             ref: "", operation: "open_tab", executionCompleted: true,
             verified: reached, url: opened.url()
+          });
+          tabSwitched = true;
+          break;
+        }
+
+        if (candidate.operation === "note") {
+          // Only text the browser shows on the page in front, once, and only when
+          // the instruction asks for a note: the model's word is not evidence.
+          const checked = directMode
+            ? checkNote(originalInstruction, candidate.value, notesTaken(history))
+            : { reason: "Notes are taken only in direct mode." };
+          if (checked.reason || noteFailures >= 3) {
+            noteFailures += 1;
+            rejectedActions.push(candidate);
+            continue;
+          }
+          const livePageText = await page.evaluate(
+            () => document.body?.innerText ?? "").catch(() => "");
+          if (!quoteOnPage(livePageText, checked.text)) {
+            noteFailures += 1;
+            console.log("Rejected note: that text is not on the page.");
+            rejectedActions.push(candidate);
+            continue;
+          }
+          if (noteNearSecret(livePageText, checked.text)) {
+            noteFailures += 1;
+            console.log("Rejected note: the page shows that text as a secret.");
+            rejectedActions.push(candidate);
+            continue;
+          }
+          const noteTitle = String(await page.title().catch(() => "")).slice(0, 120);
+          emitAgentEvent("action_selected", {
+            ref: "", operation: "note", targetLabel: checked.text.slice(0, 60),
+            url: page.url()
+          });
+          history.push({
+            step,
+            decision: { ref: "", operation: "note", value: checked.text },
+            targetLabel: checked.text.slice(0, 60),
+            execution: {
+              operation: "note", executionCompleted: true, verified: true,
+              previousUrl: page.url(), urlAfter: page.url(),
+              note: { text: checked.text, url: page.url(), title: noteTitle, step }
+            }
+          });
+          emitAgentEvent("action_executed", {
+            ref: "", operation: "note", executionCompleted: true,
+            verified: true, url: page.url()
           });
           tabSwitched = true;
           break;

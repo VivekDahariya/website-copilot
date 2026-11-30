@@ -1,6 +1,7 @@
 import { keyRequirements, keyShortfall, keysStillOwed, sameAddress, sequencedTargets, unmetSteps } from "./instruction-steps.js";
 import { navigationPartOf } from "./webpage-answer.js";
 import { closeTabRequest, openTabRequest, sameDestination, sameSite, withoutTabClose } from "./tab-operations.js";
+import { noteRequest, withoutNoteClauses } from "./notes.js";
 /**
  * Direct-instruction mode.
  *
@@ -607,7 +608,7 @@ export function verifyDirectCompletion({
   // The question a reader answers afterwards ("tell me its price") does not.
   // Closing a tab is proven by the browser's tabs (tab_operations_evidenced),
   // not by the word "close" appearing on a page.
-  const words = tokens(splitInstruction(navigationPartOf(withoutTabClose(instruction))).positive);
+  const words = tokens(splitInstruction(navigationPartOf(withoutNoteClauses(withoutTabClose(instruction)))).positive);
   const missingWords = [...new Set(words.filter((word, index) => {
     if (NON_EVIDENCE_WORDS.has(word)) return false;
     // What kind of file was asked for is proven by the saved file itself,
@@ -714,7 +715,7 @@ export function verifyDirectCompletion({
   // searched the web and the page it opened is about X by its own address,
   // title or headings. Only that search is treated as done; every other
   // requested change still needs its own verified action.
-  const changeText = withoutTabClose(arrivedByDiscovery === true
+  const changeText = withoutNoteClauses(withoutTabClose(arrivedByDiscovery === true
     ? positive.replace(
         /\bsearch(?:\s+(?:for|up))?\s+((?:(?!\b(?:and|then)\b|[,.;:])[\s\S]){1,60})/gi,
         (clause, subject) => {
@@ -724,7 +725,7 @@ export function verifyDirectCompletion({
             subjectWords.every(word => identity.has(stem(word)))
             ? " " : clause;
         })
-    : positive);
+    : positive));
 
   // A page the task asks to open in a new tab needs the tab opened by a
   // verified action, on the site named; a tab it asks to close needs a verified
@@ -762,6 +763,17 @@ export function verifyDirectCompletion({
       ? `A new tab was asked for but no verified action opened ${notOpened.join(", ")}.`
       : "A tab was asked to be closed but no verified action closed one.",
       notOpened.length ? { missing: notOpened } : undefined);
+  }
+
+  // A note the task asks for needs a note taken by a verified action: text the
+  // browser showed on a page of the run, not the model's word for it.
+  const notesAsked = noteRequest(positive);
+  const notesTakenCount = done.filter(entry =>
+    entry.decision?.operation === "note").length;
+  const notesDone = record("notes_evidenced", !notesAsked || notesTakenCount > 0);
+  relevant("notes_evidenced", notesAsked);
+  if (!notesDone) {
+    return fail("A note was asked for but none was taken from a page the browser showed.");
   }
 
   const unmetChange = REQUIRED_OPERATIONS.find(([pattern, accepted]) =>
