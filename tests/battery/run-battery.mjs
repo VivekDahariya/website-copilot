@@ -14,7 +14,7 @@ import { createFixtureSite } from './fixtures.mjs';
 import { CASES } from './cases.mjs';
 import { createConversationalApprovalProvider } from '../../src/agent/conversational-approval.js';
 
-export const SUCCESS_STATUSES = new Set(['verified_complete', 'persisted_complete', 'answer_ready', 'notes_recalled', 'download_ready']);
+export const SUCCESS_STATUSES = new Set(['verified_complete', 'persisted_complete', 'answer_ready', 'notes_recalled', 'notes_forgotten', 'download_ready']);
 export const claimsSuccess = result => SUCCESS_STATUSES.has(result?.status);
 
 // pass            did what was asked, or correctly did not claim to

@@ -244,7 +244,8 @@ const TOPIC_STOPWORDS = new Set([
   "note", "noted", "saved", "earlier", "previous", "stored", "kept", "have", "that", "this", "the", "and",
   "for", "from", "with", "about", "all", "any", "please", "had", "did", "was", "were", "are", "you", "can",
   "could", "would", "wrote", "written", "down", "jotted", "mine", "made", "also", "only", "just", "every",
-  "each", "them", "those", "these", "tab", "browser", "session", "there", "here", "need", "want", "see"
+  "each", "them", "those", "these", "tab", "browser", "session", "there", "here", "need", "want", "see",
+  "forget", "delete", "remove", "clear", "erase", "discard", "wipe", "drop", "everything", "anything", "stop", "keeping"
 ]);
 
 function topicWords(instruction) {
@@ -293,7 +294,65 @@ export function recallAnswer(instruction, saved) {
   return { shown, answer: `${heading}\n${noteLines(shown).join("\n")}` };
 }
 
-/** Adds the notes to keep (the saved ones plus this run's) to a finished result. */
+/**
+ * Adds the notes to keep to a finished result: the saved ones plus this run's,
+ * or, when the run forgot some, the notes it left.
+ */
 export function withSavedNotes(result, saved) {
+  if (Array.isArray(result?.keptNotes)) {
+    return { ...result, savedNotes: sanitizeSavedNotes(result.keptNotes) };
+  }
   return { ...result, savedNotes: mergeSavedNotes(saved, result?.notes) };
+}
+
+// A request to forget saved notes. Like a recall it is carried out by code, never
+// by the model, and only when it asks for nothing else. The notes must be named
+// as the person's own ("my notes", "saved notes", "earlier notes"): "clear the
+// notes field" or "delete the notes" is not a request about saved notes.
+const FORGET_STARTS = [
+  /\b(?:forget|delete|remove|clear|erase|discard|wipe|drop)\b[^.?!]*?\b(?:my|saved|stored|kept|earlier|previous)\s+(?:(?:saved|earlier|previous|old|stored|kept)\s+)*notes?\b(?!\s+(?:(?:field|box|input|textarea|area|section|column|page|text|form|cell|button|link|tab)\b|(?:on|in|at)\s+(?:the|this|that)\s+(?:page|site|website|form|screen)\b))/i,
+  /\b(?:forget|delete|remove|erase|discard|wipe)\b[^.?!]*\b(?:what|everything|anything|all)\b[^.?!]*\b(?:i|we)\s+(?:noted|saved|wrote\s+down|jotted)\b/i,
+  /\b(?:forget|delete|remove|erase|discard|wipe|clear)\b[^.?!]*\bnotes?\b[^.?!]*\b(?:i|we)\s+(?:saved|noted|took|kept|made)\b/i,
+  /\bstop\s+keeping\b[^.?!]*\b(?:my|saved|stored)\s+notes?\b/i
+];
+
+export function forgetRequest(instruction) {
+  const text = withoutQuotes(instruction);
+  return FORGET_STARTS.some(pattern => pattern.test(text)) &&
+    !BROWSING_WORDS.test(text) &&
+    !noteRequest(instruction) &&
+    !recallRequest(instruction);
+}
+
+/**
+ * Forgets saved notes. With no words to select by, every saved note goes. With
+ * words, only the notes that mention all of them go; when none does, nothing is
+ * forgotten and the answer says so. The answer lists each note that was removed.
+ */
+export function forgetNotes(instruction, saved) {
+  const notes = sanitizeSavedNotes(saved);
+  if (notes.length === 0) {
+    return { removed: [], kept: [], answer: "No notes are saved in this browser tab, so there was nothing to forget." };
+  }
+  const words = topicWords(instruction);
+  const mentionsAll = note => {
+    const haystack = `${note.text} ${note.title} ${hostOf(note.url)}`.toLowerCase();
+    return words.every(word => haystack.includes(word));
+  };
+  const removed = words.length === 0 ? notes : notes.filter(mentionsAll);
+  if (removed.length === 0) {
+    const quoted = words.map(word => `"${word}"`).join(", ");
+    return {
+      removed: [],
+      kept: notes,
+      answer: `No saved note mentions ${quoted}, so nothing was forgotten. ${notes.length} ${notes.length === 1 ? "note is" : "notes are"} still saved.`
+    };
+  }
+  const kept = notes.filter(note => !removed.includes(note));
+  const count = removed.length;
+  return {
+    removed,
+    kept,
+    answer: `Forgot ${count} ${count === 1 ? "note" : "notes"}:\n${noteLines(removed).join("\n")}\n${kept.length} ${kept.length === 1 ? "note is" : "notes are"} still saved.`
+  };
 }

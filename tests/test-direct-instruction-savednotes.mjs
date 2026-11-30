@@ -6,7 +6,7 @@ import http from 'node:http';
 import { chromium } from 'playwright';
 import { executeNaturalLanguageTask } from '../src/agent/natural-language-executor.js';
 import {
-  sanitizeSavedNotes, mergeSavedNotes, recallRequest, recallAnswer, withSavedNotes,
+  sanitizeSavedNotes, mergeSavedNotes, recallRequest, recallAnswer, withSavedNotes, forgetRequest, forgetNotes,
   MAX_SAVED_NOTES, MAX_NOTE_CHARS
 } from '../src/agent/notes.js';
 process.env.COPILOT_HEADLESS = '1';
@@ -75,6 +75,42 @@ assert.deepEqual(empty.shown, []);
 assert.match(empty.answer, /^No notes are saved in this browser tab/);
 assert.ok(!/tulip/.test(recallAnswer('Show my notes.', [{ text: 'password: tulip-77' }, ...notes]).answer), 'a secret is never shown');
 pass('the answer lists the saved notes exactly as saved');
+
+// ---- which instructions only ask to forget saved notes ----
+for (const text of ['Forget my saved notes.', 'Delete all my notes.', 'Clear my notes.', 'Forget my saved notes about pricing.',
+  'Remove the notes I saved earlier.', 'Forget everything I noted.', 'Erase my earlier notes.', 'Stop keeping my notes.']) {
+  assert.equal(forgetRequest(text), true, `forget: ${text}`);
+}
+for (const text of ['Clear the notes field on this page.', 'Clear my notes field.', 'Delete the notes.', 'Delete my account.',
+  'Remove the Notes link.', 'Open the page and delete my notes.', 'Show my notes and delete them.', 'Note the price and forget my notes.',
+  'Click the "Forget my notes" button.', 'Forget the password.', 'Delete the note on the page.', 'Delete my notes on the page.',
+  'Show my saved notes.', 'What notes have I saved?']) {
+  assert.equal(forgetRequest(text), false, `not a forget: ${text}`);
+}
+pass('which instructions only ask to forget saved notes');
+
+// ---- what is forgotten ----
+const everything = forgetNotes('Forget my saved notes.', notes);
+assert.deepEqual(everything.kept, []);
+assert.equal(everything.removed.length, 3);
+assert.match(everything.answer, /^Forgot 3 notes:\n- help@acme\.test/);
+assert.match(everything.answer, /0 notes are still saved\.$/);
+const topic = forgetNotes('Forget my saved notes about pricing.', notes);
+assert.deepEqual(topic.removed.map(n => n.text), ['$19 per month']);
+assert.deepEqual(topic.kept.map(n => n.text), ['help@acme.test', 'Acme Studio']);
+assert.match(topic.answer, /^Forgot 1 note:\n- \$19 per month/);
+const noMatch = forgetNotes('Forget my notes about invoices.', notes);
+assert.deepEqual(noMatch.removed, [], 'nothing matches: nothing goes');
+assert.equal(noMatch.kept.length, 3, 'and every note stays');
+assert.match(noMatch.answer, /^No saved note mentions "invoice", so nothing was forgotten\. 3 notes are still saved\./);
+const bothWords = forgetNotes('Forget my notes about pricing and acme.', notes);
+assert.deepEqual(bothWords.removed.map(n => n.text), ['$19 per month'], 'a note must mention every word: "Acme" is in the title of the pricing note only');
+const nothingSaved = forgetNotes('Forget my saved notes.', []);
+assert.deepEqual(nothingSaved.removed, []);
+assert.match(nothingSaved.answer, /nothing to forget/);
+assert.deepEqual(withSavedNotes({ status: 'notes_forgotten', keptNotes: [notes[0]] }, notes).savedNotes, [notes[0]], 'the notes to keep are the ones left, not the ones sent');
+assert.deepEqual(withSavedNotes({ status: 'notes_forgotten', keptNotes: [] }, notes).savedNotes, [], 'forgetting all leaves none');
+pass('forgetting removes what the words select and says what went');
 
 // ---- the real executor ----
 const pages = {
@@ -159,6 +195,29 @@ try {
   assert.ok(!/tulip/.test(tampered.result.answer), 'no secret in the answer');
   assert.deepEqual(tampered.result.savedNotes, [{ text: 'help@acme.test', url: '', title: '' }], 'and none sent back');
   pass('altered saved notes are cleaned before use');
+
+  // 5b. Forgetting needs no website and no model, and touches only the saved notes.
+  const forgotAll = await run('Forget my saved notes.', { saved: third.result.savedNotes });
+  assert.equal(forgotAll.result.status, 'notes_forgotten');
+  assert.equal(forgotAll.calls, 0, 'no model call');
+  assert.equal(forgotAll.page.url(), 'about:blank', 'no website was opened');
+  assert.deepEqual(forgotAll.result.savedNotes, [], 'the notes to keep: none');
+  assert.match(forgotAll.result.answer, /Forgot 2 notes:/);
+  const forgotOne = await run('Forget my saved notes about pricing.', { saved: [
+    ...third.result.savedNotes, { text: 'Basic plan page', url: base + '/pricing', title: 'Pricing - Acme' }] });
+  assert.equal(forgotOne.result.status, 'notes_forgotten');
+  assert.deepEqual(forgotOne.result.savedNotes.map(n => n.text), ['help@acme.test'], 'the notes that mention the word (in their text or the title of their page) go, the others stay');
+  const keptAll = await run('Forget my saved notes about invoices.', { saved: third.result.savedNotes });
+  assert.deepEqual(keptAll.result.savedNotes.map(n => n.text), ['help@acme.test', '$19 per month'], 'no match: nothing is forgotten');
+  assert.match(keptAll.result.answer, /nothing was forgotten/);
+  pass('forgetting is carried out without a website or a model');
+
+  // 5c. A task that does something else too does not forget, and does not claim to.
+  const mixedForget = await run('Open the Pricing page and forget my saved notes.', { start: '/', saved: first.result.savedNotes });
+  assert.notEqual(mixedForget.result.status, 'notes_forgotten');
+  assert.notEqual(mixedForget.result.status, 'verified_complete', 'it did not do what it was asked, so it must not say so');
+  assert.deepEqual(mixedForget.result.savedNotes.map(n => n.text), ['help@acme.test'], 'the notes were not touched');
+  pass('a task that asks for more than forgetting does not forget, and does not claim success');
 
   // 6. A task that also does something goes through the browser, not the recall.
   const mixed = await run('Open the Pricing page and show my saved notes.', { start: '/', saved: first.result.savedNotes });

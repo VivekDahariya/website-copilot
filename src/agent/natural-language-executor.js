@@ -8,7 +8,9 @@ import { isExplicitPdfDownloadRequest } from "./pdf-download-identity.js";
 import { assessTask, assessPage } from "./content-policy.js";
 import { openTabRequest } from "./tab-operations.js";
 import { readOpenedTabs } from "./tab-reading.js";
-import { withNotes, withSavedNotes, sanitizeSavedNotes, recallRequest, recallAnswer } from "./notes.js";
+import {
+  withNotes, withSavedNotes, sanitizeSavedNotes, recallRequest, recallAnswer, forgetRequest, forgetNotes
+} from "./notes.js";
 import {
   isDirectInstructionEnabled,
   extractStatedPassword,
@@ -95,6 +97,21 @@ async function runNaturalLanguageTask(
   const statedPassword = isDirectInstructionEnabled()
     ? extractStatedPassword(instruction) : null;
   if (statedPassword) instruction = redactStatedPassword(instruction);
+
+  // A request to forget saved notes is carried out by code, like a request to
+  // see them: no website, no model, and only the tab's saved notes are touched.
+  if (isDirectInstructionEnabled() && forgetRequest(instruction)) {
+    const forgotten = forgetNotes(instruction, savedNotes);
+    return {
+      status: "notes_forgotten",
+      instruction,
+      executed: false,
+      answer: forgotten.answer,
+      forgotten: forgotten.removed,
+      keptNotes: forgotten.kept,
+      reason: "Saved notes were removed from this browser tab; no website was opened."
+    };
+  }
 
   // A request to see the notes kept so far needs no website and no model: the
   // answer is the saved notes, listed by code.

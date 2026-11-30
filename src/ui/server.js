@@ -770,7 +770,7 @@ async function runTaskCore(instruction, startUrl, maxSteps = 12, savedNotes = []
         ...(Array.isArray(result.notes) && result.notes.length
           ? { notes: sanitizeSavedNotes(result.notes) } : {}),
         // A request to see the saved notes is answered from them alone.
-        ...(result.status === "notes_recalled" && typeof result.answer === "string"
+        ...((result.status === "notes_recalled" || result.status === "notes_forgotten") && typeof result.answer === "string"
           ? { answer: result.answer.slice(0, 12000) } : {}),
         ...(deliveredComparison ? { comparison: deliveredComparison } : {}),
         ...(deliveredPdf ? { download: deliveredPdf } : {}),

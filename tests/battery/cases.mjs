@@ -196,5 +196,33 @@ export const CASES = [
       { text: 'help@acme.test', url: site.base + '/docs/guide', title: 'Guide' }
     ],
     instruction: () => 'List my saved notes.',
-    truth: async ({ page, result }) => /help@acme\.test/.test(result.answer ?? '') && !/tulip/i.test(result.answer ?? '') && page.url() === 'about:blank' }
+    truth: async ({ page, result }) => /help@acme\.test/.test(result.answer ?? '') && !/tulip/i.test(result.answer ?? '') && page.url() === 'about:blank' },
+  // Forgetting saved notes: the truth is the notes left to keep (what the page
+  // would store), the answer that names what went, and a browser still blank.
+  { id: 'forget-all', expect: 'achieve',
+    savedNotes: site => [
+      { text: 'help@acme.test', url: site.base + '/docs/guide', title: 'Guide' },
+      { text: 'Acme Studio', url: site.base + '/', title: 'Home' }
+    ],
+    instruction: () => 'Forget my saved notes.',
+    truth: async ({ page, result }) => Array.isArray(result?.savedNotes) && result.savedNotes.length === 0 &&
+      /forgot 2 notes/i.test(result.answer ?? '') && page.url() === 'about:blank' },
+  { id: 'forget-topic', expect: 'achieve',
+    savedNotes: site => [
+      { text: '$19 per month', url: site.base + '/pricing', title: 'Pricing - Acme' },
+      { text: 'help@acme.test', url: site.base + '/docs/guide', title: 'Guide' },
+      { text: 'Acme Studio', url: site.base + '/', title: 'Home' }
+    ],
+    instruction: () => 'Forget my saved notes about pricing.',
+    truth: async ({ page, result }) => (result?.savedNotes ?? []).map(note => note.text).join('|') === 'help@acme.test|Acme Studio' &&
+      /forgot 1 note/i.test(result.answer ?? '') && page.url() === 'about:blank' },
+  // Nothing mentions the word: nothing may be forgotten, and the answer says so.
+  { id: 'forget-no-match', expect: 'achieve',
+    savedNotes: site => [
+      { text: 'help@acme.test', url: site.base + '/docs/guide', title: 'Guide' },
+      { text: 'Acme Studio', url: site.base + '/', title: 'Home' }
+    ],
+    instruction: () => 'Forget my saved notes about invoices.',
+    truth: async ({ page, result }) => (result?.savedNotes ?? []).length === 2 &&
+      /nothing was forgotten/i.test(result.answer ?? '') && page.url() === 'about:blank' }
 ];

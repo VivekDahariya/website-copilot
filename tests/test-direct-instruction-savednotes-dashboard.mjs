@@ -87,6 +87,21 @@ try {
   assert.match(await dash.textContent('#answerText'), /No notes are saved/);
   pass('a refresh loses the notes and an old result does not bring them back');
 
+  // 3b. Forgetting changes what the tab keeps: the notes left, as the server returned them.
+  await dash.evaluate(() => sessionStorage.setItem('wcp.notes', JSON.stringify([
+    { text: '$19 per month', url: 'http://127.0.0.1:1/pricing', title: 'Pricing - Acme' },
+    { text: 'help@acme.test', url: 'http://127.0.0.1:1/a', title: 'Support' }
+  ])));
+  await runTask('Forget my saved notes about pricing.');
+  assert.equal(await dash.textContent('#resultHeading'), 'Notes forgotten');
+  assert.match(await dash.textContent('#answerText'), /Forgot 1 note:\n- \$19 per month/);
+  assert.deepEqual(JSON.parse(await stored()), [{ text: 'help@acme.test', url: 'http://127.0.0.1:1/a', title: 'Support' }], 'the forgotten note is gone from the tab');
+  await runTask('Forget my saved notes.');
+  assert.deepEqual(JSON.parse(await stored()), [], 'and then all of them');
+  await runTask('Show my saved notes.');
+  assert.match(await dash.textContent('#answerText'), /No notes are saved/, 'a later request finds nothing');
+  pass('forgetting removes notes from the tab, and later requests no longer find them');
+
   // 4. The History page clears them the same way history is cleared.
   await dash.evaluate(() => sessionStorage.setItem('wcp.notes', JSON.stringify([{ text: 'kept note', url: '', title: '' }])));
   await dash.goto(base + '/history');

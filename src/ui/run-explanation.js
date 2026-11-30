@@ -347,7 +347,7 @@ export async function explainRecordedRun(evidence,{
 // ---------------------------------------------------------------------------
 
 const PASSED_STATUSES = new Set([
-  "verified_complete", "download_ready", "answer_ready", "notes_recalled"
+  "verified_complete", "download_ready", "answer_ready", "notes_recalled", "notes_forgotten"
 ]);
 
 // Reasons a run can give. A reason is only used when its check actually had
@@ -611,7 +611,9 @@ export function buildRunFacts(evidence, checks = [], steps = [], context = {}) {
     stepsCoPilotDid: done.length
       ? [...arrival, ...done.map(stepFact)]
       : [...arrival,
-          status === "notes_recalled"
+          status === "notes_forgotten"
+            ? "removed saved notes from this browser tab; no website was opened"
+          : status === "notes_recalled"
             ? "listed the notes kept in this browser tab; no website was opened"
           : status === "answer_ready"
             ? "read the page without clicking or changing anything"
@@ -627,6 +629,8 @@ export function buildRunFacts(evidence, checks = [], steps = [], context = {}) {
       status === "download_ready"
         ? ["the file was captured from the browser",
            "the file was checked and is a real PDF"]
+      : status === "notes_forgotten"
+        ? ["the removed notes are listed, and the other saved notes were left unchanged"]
       : status === "notes_recalled"
         ? ["the notes were listed exactly as they were saved in this browser tab"]
       : status === "answer_ready"
