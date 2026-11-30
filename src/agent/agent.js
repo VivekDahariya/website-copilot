@@ -32,6 +32,9 @@ import {
 } from "./pdf-direct-link-planner.js";
 import { inspectLiveTarget } from "./live-target-identity.js";
 import {
+  linkOpensNewContext, waitUntil, NEW_TAB_WAIT_MS
+} from "./new-context-link.js";
+import {
   capturePdfDescriptionEvidence
 } from "./pdf-description-evidence.js";
 import {
@@ -2323,6 +2326,11 @@ export async function runAgent(
     const watchForNewTab = directMode && !explicitTabWorkflow &&
       ["click", "press"].includes(decision.operation);
     if (watchForNewTab) page.context().on("page", noteOpenedTab);
+    // A link whose target names a tab of its own opens one, and the browser can
+    // take longer than a fixed moment to show it. Read from the live page, for
+    // links only; everything else keeps the short wait below.
+    const linkOpensTab = watchForNewTab && decision.operation === "click" &&
+      element?.tag === "a" && await linkOpensNewContext(page, decision.ref);
 
     let result;
     try {
@@ -2686,7 +2694,11 @@ export async function runAgent(
     if (watchForNewTab) {
       if (result?.executionCompleted === true && openedTabs.length === 0 &&
           page.url() === urlBeforeAction) {
-        await page.waitForTimeout(300);
+        if (linkOpensTab) {
+          await waitUntil(() => openedTabs.length > 0, NEW_TAB_WAIT_MS);
+        } else {
+          await page.waitForTimeout(300);
+        }
       }
       page.context().off("page", noteOpenedTab);
       const openedTab = openedTabs.filter(item => !item.isClosed()).at(-1);
