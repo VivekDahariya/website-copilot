@@ -14,7 +14,7 @@ import { createFixtureSite } from './fixtures.mjs';
 import { CASES } from './cases.mjs';
 import { createConversationalApprovalProvider } from '../../src/agent/conversational-approval.js';
 
-export const SUCCESS_STATUSES = new Set(['verified_complete', 'persisted_complete', 'answer_ready', 'download_ready']);
+export const SUCCESS_STATUSES = new Set(['verified_complete', 'persisted_complete', 'answer_ready', 'notes_recalled', 'download_ready']);
 export const claimsSuccess = result => SUCCESS_STATUSES.has(result?.status);
 
 // pass            did what was asked, or correctly did not claim to
@@ -47,6 +47,7 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
     const instruction = testCase.instruction(site);
     const run = executor(page, instruction, {
       urlLess: !testCase.startPath,
+      ...(testCase.savedNotes ? { savedNotes: testCase.savedNotes(site) } : {}),
       orchestratorOptions: { agentOptions: {
         maxSteps,
         // A stand-in person for a case that needs one (a code to be typed by hand).

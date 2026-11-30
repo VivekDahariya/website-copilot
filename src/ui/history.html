@@ -54,7 +54,7 @@ a.nav-item{text-decoration:none}
 <body>
 <script>
 (function(){try{var m=document.querySelector('meta[name="wcp-session"]'),id=m?m.content:'',nav=performance.getEntriesByType('navigation')[0];
-if((nav&&nav.type==='reload')||sessionStorage.getItem('wcp.session')!==id){sessionStorage.removeItem('wcp.history');sessionStorage.removeItem('wcp.rerun')}
+if((nav&&nav.type==='reload')||sessionStorage.getItem('wcp.session')!==id){sessionStorage.removeItem('wcp.history');sessionStorage.removeItem('wcp.rerun');sessionStorage.removeItem('wcp.notes')}
 sessionStorage.setItem('wcp.session',id)}catch(e){}})();
 </script>
 <svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">

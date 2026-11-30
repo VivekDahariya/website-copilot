@@ -43,6 +43,8 @@ import {
   executeNaturalLanguageTask
 } from "../agent/natural-language-executor.js";
 
+import { sanitizeSavedNotes } from "../agent/notes.js";
+
 import {
   createConversationalApprovalProvider
 } from "../agent/conversational-approval.js";
@@ -295,10 +297,14 @@ function observeBrowser(browserInstance) {
   return pages.at(-1) ?? null;
 }
 
-async function runTask(instruction, startUrl, maxSteps = 12) {
+// Names the run being started, so the page can tell its own result from an
+// older one still shown (notes are kept in the page only for its own runs).
+let activeRunToken = null;
+
+async function runTask(instruction, startUrl, maxSteps = 12, savedNotes = []) {
   return withRunMetrics(
     () => withEvidenceGraph(
-      () => runTaskCore(instruction, startUrl, maxSteps),
+      () => runTaskCore(instruction, startUrl, maxSteps, savedNotes),
       {
         outputDirectory: fileURLToPath(new URL("../../workspace/evidence-graphs/", import.meta.url)),
         status: () => state.result?.status ?? state.phase,
@@ -331,7 +337,7 @@ async function runTask(instruction, startUrl, maxSteps = 12) {
   );
 }
 
-async function runTaskCore(instruction, startUrl, maxSteps = 12) {
+async function runTaskCore(instruction, startUrl, maxSteps = 12, savedNotes = []) {
   running = true;
   stopRequested = false;
   activeObservedUrl = null;
@@ -558,6 +564,7 @@ async function runTaskCore(instruction, startUrl, maxSteps = 12) {
       instruction,
       {
         urlLess: !startUrl,
+        savedNotes,
         onDiscovery: found => { siteDiscovery = found; },
         orchestratorOptions: {
           agentOptions: {
@@ -756,6 +763,15 @@ async function runTaskCore(instruction, startUrl, maxSteps = 12) {
         // True only when the run found the site by searching the web. An
         // address typed in the task or the Starting URL field is not a search.
         foundSite: !startUrl && usedWebSearch(siteDiscovery),
+        runToken: activeRunToken,
+        // The notes to keep for later runs, and the notes this run took (each
+        // with the page it came from). Never any other text of a page.
+        ...(Array.isArray(result.savedNotes) ? { savedNotes: sanitizeSavedNotes(result.savedNotes) } : {}),
+        ...(Array.isArray(result.notes) && result.notes.length
+          ? { notes: sanitizeSavedNotes(result.notes) } : {}),
+        // A request to see the saved notes is answered from them alone.
+        ...(result.status === "notes_recalled" && typeof result.answer === "string"
+          ? { answer: result.answer.slice(0, 12000) } : {}),
         ...(deliveredComparison ? { comparison: deliveredComparison } : {}),
         ...(deliveredPdf ? { download: deliveredPdf } : {}),
         ...(deliveredImages.length ? { images: deliveredImages } : {}),
@@ -1122,13 +1138,19 @@ if (req.method === "GET" && pathname === "/api/state") {
       // Mark busy synchronously before returning.
       running = true;
 
-      void runTask(instruction, startUrl, maxSteps);
+      // Notes kept in the page from earlier runs; checked again, never trusted.
+      const savedNotes = sanitizeSavedNotes(body.savedNotes);
+      const runToken = randomUUID();
+      activeRunToken = runToken;
+
+      void runTask(instruction, startUrl, maxSteps, savedNotes);
 
       // The dashboard keeps a per-session history of started tasks. A password
       // the user typed into the task is removed from the copy it may store.
       return respond(res, 202, {
         accepted: true,
-        instruction: redactStatedPassword(instruction)
+        instruction: redactStatedPassword(instruction),
+        runToken
       });
     }
 

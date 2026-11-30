@@ -8,7 +8,7 @@ import { isExplicitPdfDownloadRequest } from "./pdf-download-identity.js";
 import { assessTask, assessPage } from "./content-policy.js";
 import { openTabRequest } from "./tab-operations.js";
 import { readOpenedTabs } from "./tab-reading.js";
-import { withNotes } from "./notes.js";
+import { withNotes, withSavedNotes, sanitizeSavedNotes, recallRequest, recallAnswer } from "./notes.js";
 import {
   isDirectInstructionEnabled,
   extractStatedPassword,
@@ -46,15 +46,22 @@ export function createExplicitPdfReceiptGoal(instruction) {
   return { type: "download_receipt" };
 }
 
-// What the run noted is added to every finished result (see notes.js).
+// What the run noted is added to every finished result (see notes.js), and the
+// notes to keep for later runs (the saved ones the caller passed in, checked
+// again here, plus this run's).
 export async function executeNaturalLanguageTask(page, instruction, options = {}) {
-  return withNotes(await runNaturalLanguageTask(page, instruction, options));
+  const savedNotes = sanitizeSavedNotes(options.savedNotes);
+  return withSavedNotes(
+    withNotes(await runNaturalLanguageTask(page, instruction, options, savedNotes)),
+    savedNotes
+  );
 }
 
 async function runNaturalLanguageTask(
   page,
   instruction,
-  options = {}
+  options = {},
+  savedNotes = []
 ) {
   if (!page || typeof page.goto !== "function") {
     throw new Error("A valid Playwright page is required.");
@@ -88,6 +95,20 @@ async function runNaturalLanguageTask(
   const statedPassword = isDirectInstructionEnabled()
     ? extractStatedPassword(instruction) : null;
   if (statedPassword) instruction = redactStatedPassword(instruction);
+
+  // A request to see the notes kept so far needs no website and no model: the
+  // answer is the saved notes, listed by code.
+  if (isDirectInstructionEnabled() && recallRequest(instruction)) {
+    const recalled = recallAnswer(instruction, savedNotes);
+    return {
+      status: "notes_recalled",
+      instruction,
+      executed: false,
+      answer: recalled.answer,
+      recalled: recalled.shown,
+      reason: "Listed from the notes kept in this browser tab; no website was opened."
+    };
+  }
 
   // Ground references such as "this website" in the actual
   // browser location. Never invent or assume a destination.
