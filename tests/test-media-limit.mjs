@@ -18,7 +18,10 @@ import {
 const limits = [
   ['Download the main picture of the cat from this page.', 1], ['Save the first image on the page', 1],
   ['Save the first two images', 2], ['download 3 photos', 3], ['Save all the images on this page', 10],
-  ['download the images', 10], ['Download the cat picture and the dog picture', 2], ['Save the 50 images', 10]
+  ['download the images', 10], ['Download the cat picture and the dog picture', 2], ['Save the 50 images', 10],
+  // Picture words that follow each other name one picture.
+  ['Save the logo image.', 1], ['Save the profile picture photo', 1], ['Save the logo and the banner', 2],
+  ['Save the logo image and the banner image', 2], ['Save the logo image, the banner image and the icon', 3]
 ];
 for (const [text, expected] of limits) assert.equal(imageSaveLimit(text), expected, text);
 assert.equal(asksToSaveImage('Do not save the image'), false);

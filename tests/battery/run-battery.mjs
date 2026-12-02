@@ -7,7 +7,9 @@
 //   COPILOT_BATTERY_REPEATS=1 npm run battery
 //   COPILOT_BATTERY_ONLY=click-link,checkbox npm run battery
 //   COPILOT_BATTERY_VERBOSE=1 shows the agent's step-by-step log
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createFixtureSite } from './fixtures.mjs';
@@ -38,6 +40,9 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
   counter.calls = 0;
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   const page = await context.newPage();
+  // Pictures and screenshots a run saves go to a folder of its own, which the
+  // case's truth check reads back from disk.
+  const mediaDir = await mkdtemp(join(tmpdir(), 'wcp-battery-media-'));
   const started = Date.now();
   let approvalsAsked = 0;
   let result;
@@ -50,6 +55,7 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
       ...(testCase.savedNotes ? { savedNotes: testCase.savedNotes(site) } : {}),
       orchestratorOptions: { agentOptions: {
         maxSteps,
+        mediaDirectory: mediaDir,
         // A stand-in person for a case that needs one (a code to be typed by hand).
         ...(testCase.person ? { humanHandoverProvider: async ({ targetHandle }) => testCase.person(targetHandle) } : {}),
         // The real approval provider, answered the way a user would: yes for a
@@ -70,7 +76,7 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
   } finally { clearTimeout(timer); }
   let truth = false, truthError = null, acceptable = false;
   try {
-    truth = Boolean(await testCase.truth({ page, site, result }));
+    truth = Boolean(await testCase.truth({ page, site, result, mediaDir }));
     acceptable = Boolean(testCase.acceptableClaim?.(result));
   } catch (error) { truthError = String(error?.message ?? error).slice(0, 200); }
   const record = {
@@ -81,6 +87,7 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
     answer: result?.answer ? String(result.answer).slice(0, 200) : undefined, ...(truthError ? { truthError } : {})
   };
   await context.close().catch(() => {});
+  await rm(mediaDir, { recursive: true, force: true }).catch(() => {});
   return record;
 }
 

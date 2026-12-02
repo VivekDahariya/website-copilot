@@ -10,6 +10,11 @@ const page = (title, body) =>
   `<header><nav><a href="/">Home</a> <a href="/products">Products</a> <a href="/about">About</a> ` +
   `<a href="/contact">Contact</a> <a href="/pricing">Pricing</a></nav></header><main>${body}</main></body></html>`;
 
+// Two small pictures, different from each other, served by the gallery page.
+// Their bytes are known here so a case can tell which one was saved.
+export const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAr0lEQVR42u3aQQ0AIAwDwClBGIqRgwQ09LlxhHeT3bNp3fCtfaLfPb8AAQIECBAgQIAAAQIECBAgQICGAf12cJoPCBAgQIAAAQIECBAgQIAAAQI0DUhhplEEBAgQIECAAAECBAgQIECAANkHKcw0ioAAAQIECBAgQIAAAQIECBAg+yCNIiBAgAABAgQIECBAgAABAgQIkH2QRhEQIECAAAECBAgQIECAAAECBKhd/gOyLiRI4DXOCQAAAABJRU5ErkJggg==', 'base64');
+export const BANNER_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAeAAAABgCAIAAABKcTauAAACkUlEQVR42u3UUQkAQAhEQeMYwv6YyS9jeAcDFhhWXkznyXXdHC8vL+8v3jAwLy8vr0AbmJeXl1egDczLyyvQBubl5eUVaAPz8vIKtIF5eXl5BdrAvLy8vALtoXl5eQXawLy8vLwCbWBeXl6BNjAvLy+vQBuYl5eXV6B5eXl5BdrAvLy8vAJtYF5eXoE2MC8vL69AG5iXl1egDczLy8sr0Abm5eXlFWgPzcvLK9AG5uXl5RVoA/Py8gq0gXl5eXkF2sC8vLy8As3Ly8sr0Abm5eXlFWgD8/LyCrSBeXl5eQXawLy8vAJtYF5eXl6BNjAvLy+vQBuYl5dXoA3My8vLK9AG5uXlFWgD8/Ly8gq0gXl5eXkFmpeXl1egDczLy8sr0Abm5eUVaAPz8vLyCrSBeXl5BdrAvLy8vAJtYF5eXl6BNjAvL69AG5iXl5dXoA3My8sr0Abm5eXlFWgD8/Ly8gq0h+bl5RVoA/Py8vIKtIF5eXkF2sC8vLy8Am1gXl5eXoHm5eXlFWgD8/Ly8gq0gXl5eQXawLy8vLwCbWBeXl6BNjAvLy+vQBuYl5eXV6A9NC8vr0AbmJeXl1egDczLyyvQBubl5eUVaAPz8vLyCjQvLy+vQBuYl5eXV6ANzMvLK9AG5uXl5RVoA/Py8gq0gXl5eXkF2sC8vLy8Am1gXl5egTYwLy8vr0AbmJeXV6ANzMvLyyvQBubl5eUVaF5eXl6BNjAvLy+vQBuYl5dXoA3My8vLK9AG5uXlFWgD8/Ly8gq0gXl5eXkF2sC8vLwCbWBeXl5egTYwLy+vQBuYl5eXV6ANzMvLyyvQHpqXl1egDczLy8sr0Abm5eUVaAPz8vLyCrSBeXl5eQWal5eX913vAhoKzDxSHSxyAAAAAElFTkSuQmCC', 'base64');
+
 // The code the stand-in person types on the verification page.
 export const OTP_CODE = '482915';
 
@@ -53,6 +58,8 @@ export async function createFixtureSite() {
       'for (const c of document.querySelectorAll(\'.col\')) { c.addEventListener(\'dragover\', e => e.preventDefault()); c.addEventListener(\'drop\', e => { e.preventDefault(); c.appendChild(a); }); }</script>'),
     '/controls/context': page('Context - Acme', '<h1>Context</h1><div id="h" style="width:200px;height:80px;border:2px dashed #333" role="button" tabindex="0">Hot spot</div><p id="r"></p>' +
       '<script>h.addEventListener(\'contextmenu\', e => { e.preventDefault(); r.textContent = \'Context menu opened\'; })</script>'),
+    '/gallery': page('Gallery - Acme', '<h1>Gallery</h1><p>Our logo:</p><img src="/img/logo.png" alt="Acme logo" width="96" height="96">' +
+      '<p>This season\'s banner:</p><img src="/img/banner.png" alt="Spring sale banner" width="480" height="96">'),
     '/controls/long': page('Long page - Acme', '<h1>Long page</h1><div style="height:3000px">Start of the page</div><p>Last line of the page</p>'),
     '/lists/more': page('Seeds - Acme', '<h1>Seed catalogue</h1><ul id="l" style="list-style:none;padding:0"></ul>' +
       '<script>const names=' + JSON.stringify(LAZY_NAMES) + ';let n=0;const l=document.getElementById("l");' +
@@ -109,6 +116,8 @@ export async function createFixtureSite() {
       });
       return;
     }
+    const picture = { '/img/logo.png': LOGO_PNG, '/img/banner.png': BANNER_PNG }[path];
+    if (picture) { response.writeHead(200, { 'content-type': 'image/png' }); return response.end(picture); }
     if (pages[path]) {
       state.visits.push(path);
       const pause = path === '/reports' ? Number(process.env.COPILOT_BATTERY_SLOW_MS ?? 4000) : 0;

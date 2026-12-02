@@ -464,7 +464,9 @@ export function screenshotRequest(instruction) {
 
 // How many pictures the request covers: an explicit number ("two images"),
 // 10 for "all" / plural wording without a number, otherwise one per picture
-// word it names (overcounting only allows one more save, never blocks one).
+// the request names. Picture words that follow each other name ONE picture
+// ("the logo image", "the profile picture"). Counting each word would allow a
+// second, unrequested save.
 export function imageSaveLimit(instruction) {
   const text = splitInstruction(instruction).positive;
   const noun = "(?:images?|pictures?|photos?|pics?|logos?|icons?|banners?|thumbnails?|wallpapers?|avatars?)";
@@ -476,7 +478,7 @@ export function imageSaveLimit(instruction) {
   }
   if (/\b(?:all|every|each)\b(?:\s+[\w-]+){0,3}?\s+(?:images|pictures|photos|pics|logos|icons|banners|thumbnails|wallpapers|avatars)\b/i.test(text) ||
       /\b(?:images|pictures|photos|pics|logos|icons|banners|thumbnails|wallpapers|avatars)\b/i.test(text)) return 10;
-  const mentions = text.match(new RegExp("\\b" + noun + "\\b", "gi")) ?? [];
+  const mentions = text.match(new RegExp("\\b" + noun + "(?:\\s+" + noun + ")*\\b", "gi")) ?? [];
   return Math.min(Math.max(mentions.length, 1), 10);
 }
 
