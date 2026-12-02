@@ -13,6 +13,14 @@ const page = (title, body) =>
 // The code the stand-in person types on the verification page.
 export const OTP_CODE = '482915';
 
+// Two long lists. The first loads four more entries each time the page is
+// scrolled to its end. The second keeps only the entries near the window in the
+// page, so no single look at it shows more than a few of them.
+export const LAZY_NAMES = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir', 'Ginkgo', 'Hazel', 'Iroko', 'Juniper', 'Kauri', 'Larch'];
+export const SPICE_NAMES = ['Allspice', 'Basil', 'Caraway', 'Dill', 'Fennel', 'Garlic', 'Hyssop', 'Juniper berry', 'Kaffir lime', 'Lovage',
+  'Mace', 'Nutmeg', 'Oregano', 'Paprika', 'Quassia', 'Rosemary', 'Saffron', 'Tarragon', 'Umami salt', 'Vanilla',
+  'Wasabi', 'Xanthan', 'Yarrow', 'Zaatar', 'Anise', 'Bay leaf', 'Cardamom', 'Cumin', 'Ginger', 'Turmeric'];
+
 const escapeHtml = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 export async function createFixtureSite() {
@@ -46,6 +54,15 @@ export async function createFixtureSite() {
     '/controls/context': page('Context - Acme', '<h1>Context</h1><div id="h" style="width:200px;height:80px;border:2px dashed #333" role="button" tabindex="0">Hot spot</div><p id="r"></p>' +
       '<script>h.addEventListener(\'contextmenu\', e => { e.preventDefault(); r.textContent = \'Context menu opened\'; })</script>'),
     '/controls/long': page('Long page - Acme', '<h1>Long page</h1><div style="height:3000px">Start of the page</div><p>Last line of the page</p>'),
+    '/lists/more': page('Seeds - Acme', '<h1>Seed catalogue</h1><ul id="l" style="list-style:none;padding:0"></ul>' +
+      '<script>const names=' + JSON.stringify(LAZY_NAMES) + ';let n=0;const l=document.getElementById("l");' +
+      'function more(){for(let i=0;i<4&&n<names.length;i++,n++){const li=document.createElement("li");li.style.height="500px";li.textContent=names[n]+" seeds";l.appendChild(li)}}' +
+      'more();addEventListener("scroll",()=>{if(innerHeight+scrollY>=document.documentElement.scrollHeight-50)setTimeout(more,150)})</script>'),
+    '/lists/virtual': page('Spices - Acme', '<h1>Spice shelf</h1><div id="vp" style="position:relative;height:' + SPICE_NAMES.length * 200 + 'px"></div>' +
+      '<script>const names=' + JSON.stringify(SPICE_NAMES) + ';const H=200;const vp=document.getElementById("vp");' +
+      'function render(){const top=Math.max(0,scrollY-vp.offsetTop);const first=Math.max(0,Math.floor(top/H)-1),last=Math.min(names.length-1,Math.floor((top+innerHeight)/H)+1);vp.replaceChildren();' +
+      'for(let i=first;i<=last;i++){const d=document.createElement("div");d.style.cssText="position:absolute;left:0;right:0;height:"+H+"px;top:"+i*H+"px";d.textContent=names[i]+" spice";vp.appendChild(d)}}' +
+      'addEventListener("scroll",render);render()</script>'),
     '/controls/keys': page('Keys - Acme', '<h1>Keys</h1><p><label>Name <input id="name" type="text"></label></p>' +
       '<script>window.__tabs = 0; document.addEventListener(\'keydown\', e => { if (e.key === \'Tab\') window.__tabs += 1; }, true)</script>'),
     // A code check. The code is typed by a person (a stand-in in the battery), never by the model.

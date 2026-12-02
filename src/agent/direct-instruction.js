@@ -2,6 +2,22 @@ import { keyRequirements, keyShortfall, keysStillOwed, sameAddress, sequencedTar
 import { navigationPartOf } from "./webpage-answer.js";
 import { closeTabRequest, openTabRequest, sameDestination, sameSite, withoutTabClose } from "./tab-operations.js";
 import { noteRequest, withoutNoteClauses } from "./notes.js";
+// "Scroll through the whole list" asks for the whole way down, like
+// "scroll to the bottom", even though it names no end of the page.
+export function wholePageScroll(text) {
+  const positive = String(text ?? "").replace(/\b(?:do\s+not|don't|never)\b[^.!?;\n]*/gi, "");
+  return /\bscroll\w*\s+(?:all\s+the\s+way\s+)?through\b/i.test(positive) ||
+    /\bscroll\w*\b[^.;,]*\b(?:whole|entire)\b/i.test(positive);
+}
+
+// The scroll clause of a whole-page scroll ("Scroll through the whole list"):
+// where to scroll is proven by the browser's position, not by page text.
+function withoutWholeScrollClause(text) {
+  if (!wholePageScroll(text)) return text;
+  return String(text).replace(
+    /\bscroll\w*\b[^.;,]*?(?=\s+(?:and|then)\b|[.;,]|$)/i, " ");
+}
+
 /**
  * Direct-instruction mode.
  *
@@ -517,10 +533,12 @@ export function verifyDirectCompletion({
   // Every end the user named, in the order named ("to the bottom, then back
   // to the top"). Each must have been reached, and the page must be at the
   // one named last.
-  const scrollEdges = /\bscroll/i.test(scrollRequest)
+  const namedEdges = /\bscroll/i.test(scrollRequest)
     ? [...scrollRequest.matchAll(/\b(bottom|end|footer|top|beginning|start)\b/gi)]
         .map(match => /^(?:bottom|end|footer)$/i.test(match[1]) ? "atBottom" : "atTop")
     : [];
+  const scrollEdges = namedEdges.length === 0 && wholePageScroll(scrollRequest)
+    ? ["atBottom"] : namedEdges;
   const scrollEdge = scrollEdges.at(-1) ?? null;
   const scrolls = history.filter(entry => entry?.decision?.operation === "scroll");
   const missedEdge = scrollEdges.find(edge =>
@@ -608,7 +626,7 @@ export function verifyDirectCompletion({
   // The question a reader answers afterwards ("tell me its price") does not.
   // Closing a tab is proven by the browser's tabs (tab_operations_evidenced),
   // not by the word "close" appearing on a page.
-  const words = tokens(splitInstruction(navigationPartOf(withoutNoteClauses(withoutTabClose(instruction)))).positive);
+  const words = tokens(splitInstruction(withoutWholeScrollClause(navigationPartOf(withoutNoteClauses(withoutTabClose(instruction))))).positive);
   const missingWords = [...new Set(words.filter((word, index) => {
     if (NON_EVIDENCE_WORDS.has(word)) return false;
     // What kind of file was asked for is proven by the saved file itself,

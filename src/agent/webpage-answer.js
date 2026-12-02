@@ -85,7 +85,7 @@ export function isNavigationThenReadingTask(instruction) {
     /\b(?:do\s+not|don't|never)\b[^.!?;\n]*/gi, ""
   );
   const startsWithNavigation =
-    /^(?:please\s+)?(?:use\b[^.!?;\n]{0,130}\bsearch\b|search\b|look\s+up\b|find\b|open\b|visit\b|go\s+to\b|navigate\s+to\b|follow\b|click\b)/i.test(positive);
+    /^(?:please\s+)?(?:use\b[^.!?;\n]{0,130}\bsearch\b|search\b|look\s+up\b|find\b|open\b|visit\b|go\s+to\b|navigate\s+to\b|follow\b|click\b|scroll\b)/i.test(positive);
   const asksForAnswerAfter =
     /\b(?:and(?:\s+then)?|then|afterwards?)\s+(?:please\s+)?(?:identify|explain|summari[sz]e|describe|read|tell\s+me|report|extract|list|state)\b/i.test(positive);
   const requiresWrite =
@@ -132,7 +132,7 @@ export function isReadOnlyQuestion(instruction) {
   // A literal URL in "Open https://... and explain" still takes the
   // existing URL-less discovery + reading path when provided.
   const requiresBrowserNavigation =
-    /^(?:please\s+)?(?:use\s+[^.!?;\n]{0,120}\bsearch\s+to\s+find\b|search\s+(?:for|on|in)\b|look\s+up\b|navigate\s+to\b|visit\b|go\s+to\b|open\s+(?!https?:\/\/))/i.test(positiveRequest) ||
+    /^(?:please\s+)?(?:use\s+[^.!?;\n]{0,120}\bsearch\s+to\s+find\b|search\s+(?:for|on|in)\b|look\s+up\b|navigate\s+to\b|visit\b|go\s+to\b|scroll\b|open\s+(?!https?:\/\/))/i.test(positiveRequest) ||
     /(?:[.;]\s*|\b(?:and\s+then|then|and)\s+)(?:open\s+(?!https?:\/\/)|navigate\s+to\b|visit\b|go\s+to\b|follow\s+(?:the|a|an)\s+link\b|search\s+(?:for|on|in)\b)/i.test(positiveRequest);
 
   if (requiresBrowserNavigation) return false;
@@ -756,7 +756,10 @@ export async function answerWebpage(
     maxChars = 32000,
     evidenceChars = 4800,
     outputTokens = 650,
-    navigationCompleted = false
+    navigationCompleted = false,
+    // Text the browser showed at each scroll position of this run. When it
+    // is given, the answer is read from all of it, not from one screen.
+    collectedText = ""
   } = {}
 ) {
   if (!isReadOnlyQuestion(instruction) &&
@@ -773,7 +776,7 @@ export async function answerWebpage(
   );
   if (tableResult) return tableResult;
 
-  const content = await extractReadablePage(
+  let content = await extractReadablePage(
     page,
     { maxChars }
   );
@@ -786,6 +789,10 @@ export async function answerWebpage(
     };
   }
 
+  if (typeof collectedText === "string" && collectedText.trim()) {
+    content = { ...content, text: collectedText };
+  }
+
   // Source-first response for verifiable enumerations. This generic path
   // recognizes numbered headings AND actual HTML lists under a matching
   // section, including pages with large code examples between headings.
@@ -795,7 +802,7 @@ export async function answerWebpage(
     requestsIntroductoryEvidence(instruction);
 
   const expected = requestedListCount(instruction);
-  if (!introScopeRequested && expected && /\b(?:list|enumerate|name|identify)\b/i.test(instruction)) {
+  if (!introScopeRequested && !collectedText && expected && /\b(?:list|enumerate|name|identify)\b/i.test(instruction)) {
     let section = null;
     try {
       section = await extractStructuredEnumeration(page, instruction, expected);

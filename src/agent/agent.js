@@ -42,7 +42,7 @@ import {
 } from "./action-approval.js";
 import { readPageMessages, newMessages, cleanMessage } from "./login-outcome.js";
 import { saveScreenshot } from "../executor/screenshot-save.js";
-import { screenshotRequest, keyPressesOwed } from "./direct-instruction.js";
+import { screenshotRequest, keyPressesOwed, wholePageScroll } from "./direct-instruction.js";
 import { normalizedKey } from "./instruction-steps.js";
 import { decideNextAction, isSensitiveField } from "./local-reasoner.js";
 import { createFormFastPathSession, proposeFormBatch, proposeGroundedFormBatch, eligibleForFormFastPath, validateFormBatch } from "./form-fast-path.js";
@@ -73,7 +73,7 @@ import { selectRelevantElements } from "./element-ranker.js";
 import { createProgressGuard } from "./progress-guard.js";
 import { createBrowserStateBaseline, rejectContradictoryFormAction } from "./browser-state-baseline.js";
 import { createFormMutationPolicy, isSubmitAction } from "./form-mutation-policy.js";
-import { isNavigationThenReadingTask } from "./webpage-answer.js";
+import { isNavigationThenReadingTask, extractReadablePage } from "./webpage-answer.js";
 import { measureCoverage, waitForCoveringLayer } from "./covered-elements.js";
 import { recoverExplicitBooleanAction } from "./explicit-boolean-recovery.js";
 import { recoverExplicitSubmitAction } from "./explicit-submit-recovery.js";
@@ -94,6 +94,9 @@ import {
 
 const MAX_STEPS = Math.min(50, Math.max(1, Number(process.env.COPILOT_MAX_STEPS || 12) || 12));
 const MAX_REPLANS = 2;
+// Screens read while scrolling to the bottom to collect a list.
+const collectScrollLimit = () =>
+  Math.min(200, Math.max(3, Number(process.env.COPILOT_MAX_COLLECT_SCROLLS || 80) || 80));
 
 export async function runAgent(
   page,
@@ -110,6 +113,9 @@ export async function runAgent(
     approvalProvider = null,
     humanHandoverProvider = null,
     statedPassword = null,
+    // Gathers the text shown at each scroll position when the instruction asks
+    // to scroll and then tell what was seen (see text-collector.js).
+    textCollector = null,
     mediaDirectory = null,
     desiredStateGuard = false,
     deterministicFormPlanning = false,
@@ -1228,6 +1234,7 @@ export async function runAgent(
           // screenful. Everything else moves one step in the asked direction.
           const wantsUp = candidate.value === 'up' || candidate.value === 'top';
           const toEdge = candidate.value === 'bottom' || candidate.value === 'top' ||
+            (!wantsUp && wholePageScroll(originalInstruction)) ||
             (wantsUp
               ? /\bscroll\w*\b[^.;]*\b(?:top|beginning|start)\b/i
               : /\bscroll\w*\b[^.;]*\b(?:bottom|end|footer)\b/i
@@ -1235,6 +1242,16 @@ export async function runAgent(
           const scrollGoal = toEdge ? (wantsUp ? 'top' : 'bottom')
             : (wantsUp ? 'up' : 'down');
           const scrollBefore = await scrollState();
+          // What the page shows is read at every position the scroll reaches,
+          // so that rows drawn only while in view are not lost. A read that
+          // fails adds nothing; it never stops the scroll.
+          const collectText = async () => {
+            if (!textCollector) return;
+            try {
+              const readable = await extractReadablePage(page, { maxChars: 32000 });
+              if (readable?.text) textCollector.add(readable.text);
+            } catch { /* nothing readable at this position */ }
+          };
           // Scrolling again in a direction the page cannot move any further
           // changes nothing: the planner has nothing new to offer.
           if (directMode && scrollBefore &&
@@ -1244,7 +1261,28 @@ export async function runAgent(
             if (directCompletionRejections === 0) checkCompletionNext = true;
             continue;
           }
-          if (toEdge) {
+          if (toEdge && textCollector && !wantsUp) {
+            // Move down one screen at a time and read at each stop. A page that
+            // loads more as it nears its end is followed until it stops growing.
+            // Running out of steps leaves the page short of the bottom, which
+            // the completion check reports; nothing is claimed here.
+            await collectText();
+            const viewportHeight = await page.evaluate(() => window.innerHeight).catch(() => 600);
+            const stepPixels = Math.max(200, Math.floor((viewportHeight || 600) * 0.8));
+            for (let pass = 0, limit = collectScrollLimit(); pass < limit; pass += 1) {
+              const here = await scrollState();
+              if (here?.atBottom) {
+                await page.waitForTimeout(450);
+                const settled = await scrollState();
+                if (!settled || (settled.atBottom && settled.height === here.height)) break;
+                await collectText();
+                continue;
+              }
+              await page.evaluate(pixels => window.scrollBy(0, pixels), stepPixels);
+              await page.waitForTimeout(250);
+              await collectText();
+            }
+          } else if (toEdge) {
             // Pages that load more as they scroll grow; follow them a few times.
             for (let pass = 0, lastHeight = -1; pass < 8; pass += 1) {
               await page.evaluate(up => {
@@ -1257,8 +1295,10 @@ export async function runAgent(
               lastHeight = now.height;
             }
           } else {
+            if (history.every(entry => entry?.decision?.operation !== 'scroll')) await collectText();
             await page.mouse.wheel(0, wantsUp ? -700 : 700);
             await page.waitForTimeout(350);
+            await collectText();
           }
           // Scrolling has no element, so it is recorded here by hand; without
           // this the run's record would say no action was taken.

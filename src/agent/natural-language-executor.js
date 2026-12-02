@@ -7,6 +7,7 @@ import { createExplicitTabWorkflow } from "./explicit-tab-workflow.js";
 import { isExplicitPdfDownloadRequest } from "./pdf-download-identity.js";
 import { assessTask, assessPage } from "./content-policy.js";
 import { openTabRequest } from "./tab-operations.js";
+import { createTextCollector } from "./text-collector.js";
 import { readOpenedTabs } from "./tab-reading.js";
 import {
   withNotes, withSavedNotes, sanitizeSavedNotes, recallRequest, recallAnswer, forgetRequest, forgetNotes
@@ -298,6 +299,13 @@ async function runNaturalLanguageTask(
 
   const task = interpretation.task;
 
+  // "Scroll ..., then tell me ...": the page is read at every scroll position
+  // of this run, because rows may be drawn only while they are in view. The
+  // answer is given afterwards from everything the browser showed.
+  const scrollReading = /^\s*(?:please\s+)?scroll\b/i.test(instruction) &&
+    isNavigationThenReadingTask(instruction) && !isReadOnlyQuestion(instruction);
+  const textCollector = scrollReading ? createTextCollector() : null;
+
   const execution = await executeTask(
     page,
     task,
@@ -305,11 +313,12 @@ async function runNaturalLanguageTask(
       ...(options.orchestratorOptions ?? {}),
       // Tell the agent when this run found and opened the starting page
       // itself, so that opening it counts as done work.
-      ...(options.urlLess === true || statedPassword ? {
+      ...(options.urlLess === true || statedPassword || textCollector ? {
         agentOptions: {
           ...(options.orchestratorOptions?.agentOptions ?? {}),
           ...(options.urlLess === true ? { arrivedByDiscovery: true } : {}),
-          ...(statedPassword ? { statedPassword } : {})
+          ...(statedPassword ? { statedPassword } : {}),
+          ...(textCollector ? { textCollector } : {})
         }
       } : {}),
       originalInstruction: instruction
@@ -349,7 +358,9 @@ async function runNaturalLanguageTask(
     const reached = pageGoal &&
       execution.result?.verification?.completed === true &&
       finalUrl === readingPage.url() &&
-      readingPage.url() !== (options.urlLess === true ? urlBeforeRun : currentUrl) &&
+      // A scroll leaves the address unchanged; the browser's own report that
+      // the page was scrolled (checked by the completion verifier) stands in.
+      (scrollReading || readingPage.url() !== (options.urlLess === true ? urlBeforeRun : currentUrl)) &&
       /^https?:\/\//i.test(readingPage.url());
 
     if (!reached) {
@@ -363,9 +374,25 @@ async function runNaturalLanguageTask(
       };
     }
 
+    // A list too long to hold completely is never answered as if it were whole.
+    if (textCollector?.overflowed) {
+      return {
+        status: "answer_unavailable",
+        instruction,
+        interpretedTask: task,
+        executed: true,
+        execution,
+        reason: "The page held more text than could be collected completely while scrolling."
+      };
+    }
+
     const reading = await answerWebpage(readingPage, instruction, {
       ...(options.answerOptions ?? {}),
-      navigationCompleted: true
+      navigationCompleted: true,
+      ...(textCollector ? {
+        collectedText: textCollector.text(),
+        evidenceChars: 9000
+      } : {})
     });
 
     return {
