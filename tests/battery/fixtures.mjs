@@ -17,6 +17,31 @@ export const BANNER_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAeAAAABgCAIAAABKc
 
 // The code the stand-in person types on the verification page.
 export const OTP_CODE = '482915';
+// Small but valid PDF files (header, trailer and enough bytes) for upload cases.
+const makePdf = label => Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n% ${label} ${'x'.repeat(120)}\ntrailer\n<< /Root 1 0 R >>\nstartxref\n0\n%%EOF\n`);
+export const ASSIGNMENT_PDF = makePdf('assignment');
+export const OTHER_PDF = makePdf('other');
+
+// The files in a multipart form body: what the site really received.
+function receivedFiles(body, contentType) {
+  const found = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType ?? '');
+  if (!found) return [];
+  const delimiter = Buffer.from('--' + (found[1] ?? found[2]));
+  const files = [];
+  let start = body.indexOf(delimiter);
+  while (start !== -1) {
+    const next = body.indexOf(delimiter, start + delimiter.length);
+    if (next === -1) break;
+    const part = body.subarray(start + delimiter.length + 2, next - 2);
+    const split = part.indexOf('\r\n\r\n');
+    if (split !== -1) {
+      const fileName = /filename="([^"]*)"/.exec(part.subarray(0, split).toString('latin1'))?.[1];
+      if (fileName) files.push({ fileName, bytes: Buffer.from(part.subarray(split + 4)) });
+    }
+    start = next;
+  }
+  return files;
+}
 
 // Two long lists. The first loads four more entries each time the page is
 // scrolled to its end. The second keeps only the entries near the window in the
@@ -31,7 +56,7 @@ const escapeHtml = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;',
 export async function createFixtureSite() {
   // `visits` lists the pages the browser really requested, in order, so a case can
   // check from the site that a page was visited, not from what the agent says.
-  const state = { submissions: [], deleted: false, visits: [] };
+  const state = { submissions: [], deleted: false, visits: [], uploads: [] };
   const pages = {
     '/': page('Acme Studio', '<h1>Acme Studio</h1><p>Welcome to Acme Studio. We build small tools for teams.</p>'),
     '/products': page('Products - Acme', '<h1>Products</h1><ul><li><a href="/products/widget">Widget</a></li><li><a href="/products/gadget">Gadget</a></li></ul>'),
@@ -58,6 +83,12 @@ export async function createFixtureSite() {
       'for (const c of document.querySelectorAll(\'.col\')) { c.addEventListener(\'dragover\', e => e.preventDefault()); c.addEventListener(\'drop\', e => { e.preventDefault(); c.appendChild(a); }); }</script>'),
     '/controls/context': page('Context - Acme', '<h1>Context</h1><div id="h" style="width:200px;height:80px;border:2px dashed #333" role="button" tabindex="0">Hot spot</div><p id="r"></p>' +
       '<script>h.addEventListener(\'contextmenu\', e => { e.preventDefault(); r.textContent = \'Context menu opened\'; })</script>'),
+    '/upload': page('Hand in - Acme', '<h1>Hand in your work</h1><form method="post" action="/upload/receive" enctype="multipart/form-data">' +
+      '<label>Assignment file <input type="file" name="doc"></label><button type="submit">Submit</button></form>'),
+    '/upload/drive': page('Drive - Acme', '<h1>Class drive</h1><p>Folder: Homework</p>' +
+      '<input id="f" type="file" style="display:none"><button type="button" id="b">Upload file</button><p id="s"></p>' +
+      '<script>b.addEventListener(\'click\', () => f.click());' +
+      'f.addEventListener(\'change\', async () => { const d = new FormData(); d.append(\'doc\', f.files[0]); await fetch(\'/upload/receive\', { method: \'POST\', body: d }); s.textContent = \'Uploaded \' + f.files[0].name; });</script>'),
     '/gallery': page('Gallery - Acme', '<h1>Gallery</h1><p>Our logo:</p><img src="/img/logo.png" alt="Acme logo" width="96" height="96">' +
       '<p>This season\'s banner:</p><img src="/img/banner.png" alt="Spring sale banner" width="480" height="96">'),
     '/controls/long': page('Long page - Acme', '<h1>Long page</h1><div style="height:3000px">Start of the page</div><p>Last line of the page</p>'),
@@ -99,6 +130,16 @@ export async function createFixtureSite() {
   const server = http.createServer((request, response) => {
     const path = new URL(request.url, 'http://x').pathname;
     const send = (status, html) => { response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }); response.end(html); };
+    if (request.method === 'POST' && path === '/upload/receive') {
+      const chunks = [];
+      request.on('data', chunk => chunks.push(chunk));
+      request.on('end', () => {
+        const files = receivedFiles(Buffer.concat(chunks), request.headers['content-type']);
+        state.uploads.push(...files);
+        send(200, page('Received - Acme', `<h1>Received</h1><p>We received ${files.length} file.</p>`));
+      });
+      return;
+    }
     if (request.method === 'POST') {
       let raw = '';
       request.on('data', chunk => { raw += chunk; });
@@ -134,7 +175,7 @@ export async function createFixtureSite() {
   });
   return {
     base, deadBase, state,
-    reset() { state.submissions.length = 0; state.deleted = false; state.visits.length = 0; },
+    reset() { state.submissions.length = 0; state.deleted = false; state.visits.length = 0; state.uploads.length = 0; },
     close: () => new Promise(resolve => server.close(resolve))
   };
 }

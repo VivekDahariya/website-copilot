@@ -8,6 +8,7 @@ import { isExplicitPdfDownloadRequest } from "./pdf-download-identity.js";
 import { assessTask, assessPage } from "./content-policy.js";
 import { openTabRequest } from "./tab-operations.js";
 import { createTextCollector } from "./text-collector.js";
+import { uploadRequest, uploadProblem, resolveUploadFile } from "./upload-file.js";
 import { readOpenedTabs } from "./tab-reading.js";
 import {
   withNotes, withSavedNotes, sanitizeSavedNotes, recallRequest, recallAnswer, forgetRequest, forgetNotes
@@ -126,6 +127,35 @@ async function runNaturalLanguageTask(
       recalled: recalled.shown,
       reason: "Listed from the notes kept in this browser tab; no website was opened."
     };
+  }
+
+  // An upload step sends a PDF from this computer. It is checked here, before
+  // any website is opened: one PDF, named by the person, present in the private
+  // uploads folder and a real PDF. Nothing else is ever offered to a website.
+  if (isDirectInstructionEnabled()) {
+    const upload = uploadRequest(instruction);
+    if (upload) {
+      const problem = uploadProblem(upload);
+      if (problem) {
+        return {
+          status: upload.unsupported === "unnamed" ? "needs_clarification" : "upload_refused",
+          instruction,
+          executed: false,
+          reason: problem
+        };
+      }
+      try {
+        await resolveUploadFile(upload.fileName,
+          options.orchestratorOptions?.agentOptions?.uploadDirectory);
+      } catch (error) {
+        return {
+          status: "upload_file_missing",
+          instruction,
+          executed: false,
+          reason: String(error?.message ?? error).replace(/^UPLOAD_FILE_UNAVAILABLE:\s*/, "")
+        };
+      }
+    }
   }
 
   // Ground references such as "this website" in the actual

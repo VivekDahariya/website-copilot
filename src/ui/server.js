@@ -22,6 +22,7 @@ import {
 } from "./run-explanation.js";
 import { isDirectInstructionEnabled, redactStatedPassword } from "../agent/direct-instruction.js";
 import { deliveredReason } from "./delivered-reason.js";
+import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { withRunMetrics, recordAgentMetric, recordExecutionDurations } from "./run-metrics.js";
@@ -75,6 +76,13 @@ const downloadDirectory = fileURLToPath(
 const mediaDirectory = fileURLToPath(
   new URL("../../workspace/media/", import.meta.url)
 );
+
+// PDF files the person puts here can be uploaded to a website, by name, when a
+// task asks for it. Nothing else on this computer is ever offered to a website.
+const uploadDirectory = fileURLToPath(
+  new URL("../../workspace/uploads/", import.meta.url)
+);
+mkdirSync(uploadDirectory, { recursive: true });
 
 const verifiedDownloadRegistry = createVerifiedDownloadRegistry({
   directory: downloadDirectory
@@ -570,6 +578,7 @@ async function runTaskCore(instruction, startUrl, maxSteps = 12, savedNotes = []
           agentOptions: {
           maxSteps,
           mediaDirectory,
+          uploadDirectory,
           approvalProvider,
           humanHandoverProvider,
           onApprovedPdfClick: async ({

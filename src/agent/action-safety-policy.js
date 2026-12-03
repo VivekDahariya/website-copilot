@@ -76,11 +76,20 @@ export function classifyBrowserAction(
   }
 
   if (
-    !["click", "fill", "select", "check", "uncheck", "press", "scroll", "navigate", "right_click", "drag", "set_range", "hover", "save_image"].includes(operation)
+    !["click", "fill", "select", "check", "uncheck", "press", "scroll", "navigate", "right_click", "drag", "set_range", "hover", "save_image", "upload"].includes(operation)
   ) {
     return {
       classification: "blocked",
       reason: `Unrecognized operation: ${operation}`
+    };
+  }
+
+  // Sending a file from this computer to a website always needs the person's
+  // approval, whatever the control is called.
+  if (operation === "upload") {
+    return {
+      classification: "requires_approval",
+      reason: "Sending a file from this computer to a website."
     };
   }
 

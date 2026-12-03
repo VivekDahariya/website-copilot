@@ -43,6 +43,9 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
   // Pictures and screenshots a run saves go to a folder of its own, which the
   // case's truth check reads back from disk.
   const mediaDir = await mkdtemp(join(tmpdir(), 'wcp-battery-media-'));
+  // The private folder a PDF to upload is read from, holding only what the case lists.
+  const uploadDir = await mkdtemp(join(tmpdir(), 'wcp-battery-uploads-'));
+  for (const [name, bytes] of Object.entries(testCase.uploads ?? {})) await writeFile(join(uploadDir, name), bytes);
   const started = Date.now();
   let approvalsAsked = 0;
   let result;
@@ -56,6 +59,7 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
       orchestratorOptions: { agentOptions: {
         maxSteps,
         mediaDirectory: mediaDir,
+        uploadDirectory: uploadDir,
         // A stand-in person for a case that needs one (a code to be typed by hand).
         ...(testCase.person ? { humanHandoverProvider: async ({ targetHandle }) => testCase.person(targetHandle) } : {}),
         // The real approval provider, answered the way a user would: yes for a
@@ -88,6 +92,7 @@ export async function runCase(testCase, { browser, site, executor, maxSteps = 12
   };
   await context.close().catch(() => {});
   await rm(mediaDir, { recursive: true, force: true }).catch(() => {});
+  await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
   return record;
 }
 

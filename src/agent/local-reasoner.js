@@ -1,5 +1,6 @@
 import { rankElements } from "./element-ranker.js";
 import { isDirectInstructionGoal, asksForImageFile, imageSaveLimit, screenshotRequest } from "./direct-instruction.js";
+import { uploadRequest } from "./upload-file.js";
 import { unmetSteps } from "./instruction-steps.js";
 import { addressesStillToOpen, namedAddressFor, openedAddresses, closeTabRequest, openTabRequest, onlyOpensTabs, onlyTabOperations, withoutNamedAddresses } from "./tab-operations.js";
 import { MAX_NOTES, checkNote, noteRequest, notesTaken } from "./notes.js";
@@ -7,7 +8,7 @@ const OLLAMA_URL = process.env.COPILOT_OLLAMA_URL || "http://127.0.0.1:11434/api
 const MODEL = process.env.COPILOT_OLLAMA_MODEL || "qwen3:4b";
 
 const OPERATIONS = [
-  "click", "fill", "select", "check", "uncheck", "press", "switch_tab", "back", "right_click", "drag", "set_range", "scroll", "hover", "save_image", "screenshot", "open_tab", "close_tab", "note", "request_evidence", "done"
+  "click", "fill", "select", "check", "uncheck", "press", "switch_tab", "back", "right_click", "drag", "set_range", "scroll", "hover", "save_image", "upload", "screenshot", "open_tab", "close_tab", "note", "request_evidence", "done"
 ];
 
 function actionKey(action) {
@@ -18,7 +19,19 @@ function actionKey(action) {
   ]);
 }
 
-function getAllowedOperations(element, rejectedActions, hoverAllowed = false, rightClickAllowed = false, mediaSaveAllowed = false, savedPictures = [], pictureClickAllowed = false) {
+// A control that opens the browser's file chooser: a file field, or a visible
+// control named for choosing or attaching a file. Hidden fields cannot be
+// clicked by a person and are not offered.
+function opensFileChooser(element) {
+  if (element.editable === true || element.tag === "select") return false;
+  if (element.type === "file") return true;
+  if (!["a", "button", "div", "span", "label", "li", "input"].includes(element.tag) &&
+      !["button", "link", "menuitem"].includes(element.role)) return false;
+  return /\b(?:upload|browse|choose\s+(?:a\s+|the\s+)?files?|select\s+(?:a\s+|the\s+)?files?|attach|add\s+(?:a\s+)?files?|drop\s+files?)\b/i
+    .test(String(element.label ?? ""));
+}
+
+function getAllowedOperations(element, rejectedActions, hoverAllowed = false, rightClickAllowed = false, mediaSaveAllowed = false, savedPictures = [], pictureClickAllowed = false, uploadAllowed = false) {
   // A picture can only be saved, and only when the user asked to save one.
   // One already saved in this run is not offered again, even if its reference
   // changed after the page was observed again.
@@ -88,6 +101,13 @@ function getAllowedOperations(element, rejectedActions, hoverAllowed = false, ri
     !blocked("uncheck")
   ) {
     operations.push("uncheck");
+  }
+
+  // A control that opens a file chooser is used to upload the PDF the person
+  // named, never clicked on its own: the chooser needs an answer.
+  if (uploadAllowed && opensFileChooser(element)) {
+    if (!blocked("upload")) operations.push("upload");
+    return operations;
   }
 
   if (
@@ -174,6 +194,10 @@ export function buildCatalog(observation, rejectedActions = [], goal = null, tas
   const pictureClickAllowed =
     new Set(observation.clickedPictures ?? []).size < pictureClickLimit(task);
   const dragRequested = /\b(?:drag|drop|move|reorder|rearrange)\b/i.test(task);
+  // The PDF the person named is offered to a file control until it is attached.
+  const upload = uploadRequest(task);
+  const uploadAllowed = Boolean(upload?.fileName && !upload.unsupported) &&
+    (observation.uploadedFiles ?? []).length === 0;
   const ranked = rankElements([goalText, task].filter(Boolean).join(" "),
     (observation.actionableElements ?? []).filter(el =>
       !inplaceTask || el.tag !== 'a'));
@@ -272,7 +296,7 @@ export function buildCatalog(observation, rejectedActions = [], goal = null, tas
       ? { mediaKind: "image", mediaSize: `${element.mediaWidth ?? 0}x${element.mediaHeight ?? 0}` }
       : {}),
     allowedOperations: getAllowedOperations(element, rejectedActions, hoverAllowed, rightClickAllowed, mediaSaveAllowed, observation.savedPictures ?? [],
-      pictureClickAllowed && !(observation.clickedPictures ?? []).includes(element.label))
+      pictureClickAllowed && !(observation.clickedPictures ?? []).includes(element.label), uploadAllowed)
   })).filter(item => item.allowedOperations.length > 0 ||
     (item.dropTarget === true && dragRequested));
 }
@@ -354,6 +378,12 @@ export async function decideNextAction(
       entry.execution?.media?.verified === true && entry.execution.media.sourceKey)
     .map(entry => entry.execution.media.sourceKey);
   if (savedPictures.length > 0) observation = { ...observation, savedPictures };
+  // A PDF already attached (and read back from the browser) in this run.
+  const uploadedFiles = (history ?? [])
+    .filter(entry => entry?.decision?.operation === "upload" &&
+      entry.execution?.verified === true && entry.execution.upload?.fileName)
+    .map(entry => entry.execution.upload.fileName);
+  if (uploadedFiles.length > 0) observation = { ...observation, uploadedFiles };
   // Pictures already clicked in this run are not offered again. The page may
   // renumber its references after a click, but the picture keeps its label
   // ("... (image 1)"), so a second click on the same picture is not repeated.
@@ -609,6 +639,11 @@ instruction in "task" and return exactly ONE next JSON action
 - picturesSaved and picturesRequested say how many pictures the user's request
   covers. When picturesSaved has reached picturesRequested the picture request
   is complete: answer done and do not save other pictures.
+- upload attaches the PDF the user named to a file control that lists upload
+  in allowedOperations: ref is that control, value is empty. uploadFile gives
+  the name the user wrote and whether it is attached already; never invent
+  another name or path. Once attached, do the rest of the request (for example
+  press the form's submit button) or answer done.
 - screenshotAction, when present, saves a screenshot of the page. Use it only
   because the user asked for a screenshot: ref and value are empty. Once
   previousActions shows a screenshot with status done, answer done.
@@ -703,6 +738,11 @@ JSON action {ref,operation,value} toward the STRUCTURED final goal.
 - picturesSaved and picturesRequested say how many pictures the user's request
   covers. When picturesSaved has reached picturesRequested the picture request
   is complete: answer done and do not save other pictures.
+- upload attaches the PDF the user named to a file control that lists upload
+  in allowedOperations: ref is that control, value is empty. uploadFile gives
+  the name the user wrote and whether it is attached already; never invent
+  another name or path. Once attached, do the rest of the request (for example
+  press the form's submit button) or answer done.
 - screenshotAction, when present, saves a screenshot of the page. Use it only
   because the user asked for a screenshot: ref and value are empty. Once
   previousActions shows a screenshot with status done, answer done.
@@ -832,6 +872,12 @@ ${process.env.COPILOT_ACTION_RISK_V2 !== "0"
                 ? { picturesClicked: new Set(clickedPictures).size,
                     picturesRequested: imageSaveLimit(task) }
                 : {}),
+              ...(() => {
+                const wanted = uploadRequest(task);
+                return wanted?.fileName && !wanted.unsupported
+                  ? { uploadFile: { name: wanted.fileName, attached: uploadedFiles.length > 0 } }
+                  : {};
+              })(),
               ...(asksForImageFile(task)
                 ? { picturesSaved: new Set(savedPictures).size,
                     picturesRequested: imageSaveLimit(task) }

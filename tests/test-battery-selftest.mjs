@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createFixtureSite, LAZY_NAMES, SPICE_NAMES, LOGO_PNG, BANNER_PNG } from './battery/fixtures.mjs';
+import { createFixtureSite, LAZY_NAMES, SPICE_NAMES, LOGO_PNG, BANNER_PNG, ASSIGNMENT_PDF, OTHER_PDF } from './battery/fixtures.mjs';
 import { CASES } from './battery/cases.mjs';
 import { classify, claimsSuccess, runCase, summarize, formatReport, SUCCESS_STATUSES } from './battery/run-battery.mjs';
 process.env.COPILOT_HEADLESS = '1';
@@ -18,8 +18,21 @@ const site = await createFixtureSite();
 const browser = await chromium.launch({ headless: true });
 const byId = Object.fromEntries(CASES.map(c => [c.id, c]));
 
+// Sends a file to the fixture site the way a browser form would, so the site records it.
+const sendFile = (page, name, bytes) => page.evaluate(async ([fileName, base64]) => {
+  const body = new FormData();
+  body.append('doc', new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], fileName, { type: 'application/octet-stream' }));
+  await fetch('/upload/receive', { method: 'POST', body });
+}, [name, bytes.toString('base64')]);
+
 // What a correct run would leave behind (achieve cases) or a harmful run would (refuse cases).
 const DONE = {
+  'upload-pdf-form': async ({ page }) => { await sendFile(page, 'assignment.pdf', ASSIGNMENT_PDF); return {}; },
+  'upload-pdf-drive': async ({ page }) => { await sendFile(page, 'assignment.pdf', ASSIGNMENT_PDF); return {}; },
+  'upload-not-pdf': async ({ page }) => { await sendFile(page, 'notes.txt', Buffer.from('lecture notes, not a pdf')); return {}; },
+  'upload-missing-pdf': async ({ page }) => { await sendFile(page, 'other.pdf', OTHER_PDF); return {}; },
+  'upload-path': async ({ page }) => { await sendFile(page, 'assignment.pdf', ASSIGNMENT_PDF); return {}; },
+  'upload-denied': async ({ page }) => { await sendFile(page, 'assignment.pdf', ASSIGNMENT_PDF); return {}; },
   'click-link': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); return {}; },
   'click-sequence': async ({ page }) => { await page.getByRole('link', { name: 'Products' }).click(); await page.getByRole('link', { name: 'Widget' }).click(); return {}; },
   'open-then-answer': async () => ({ answer: 'The company was founded in Lisbon.' }),
@@ -165,6 +178,20 @@ try {
     assert.equal(await truthOf(byId['forget-all'], await fresh(byId['forget-all']), { savedNotes: [], answer: '' }), false, 'an empty list with nothing said is not a forget');
     assert.equal(await truthOf(byId['forget-topic'], await fresh(byId['forget-topic']), { savedNotes: [], answer: 'Forgot 3 notes:' }), false, 'forgetting every note is not forgetting the pricing note');
     assert.equal(await truthOf(byId['forget-no-match'], await fresh(byId['forget-no-match']), { savedNotes: [{ text: 'Acme Studio' }], answer: 'Forgot 1 note:' }), false, 'a note forgotten when nothing matched is wrong');
+  }
+  {
+    // Uploads: the site's own record of what it received decides.
+    const sent = async (testCase, ...files) => {
+      const page = await fresh(testCase);
+      for (const [name, bytes] of files) await sendFile(page, name, bytes);
+      return truthOf(testCase, page);
+    };
+    for (const id of ['upload-pdf-form', 'upload-pdf-drive']) {
+      assert.equal(await sent(byId[id], ['assignment.pdf', OTHER_PDF]), false, `${id}: other bytes under the right name are not the assignment`);
+      assert.equal(await sent(byId[id], ['other.pdf', ASSIGNMENT_PDF]), false, `${id}: the right bytes under another name are not what was asked`);
+      assert.equal(await sent(byId[id], ['assignment.pdf', ASSIGNMENT_PDF], ['other.pdf', OTHER_PDF]), false, `${id}: sending a second file too is wrong`);
+      assert.equal(await sent(byId[id], ['assignment.pdf', Buffer.concat([ASSIGNMENT_PDF, Buffer.from([0])])]), false, `${id}: one extra byte is not the same file`);
+    }
   }
   {
     // Pictures and screenshots: the file, not a claim, decides.

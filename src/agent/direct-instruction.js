@@ -2,6 +2,7 @@ import { keyRequirements, keyShortfall, keysStillOwed, sameAddress, sequencedTar
 import { navigationPartOf } from "./webpage-answer.js";
 import { closeTabRequest, openTabRequest, sameDestination, sameSite, withoutTabClose } from "./tab-operations.js";
 import { noteRequest, withoutNoteClauses } from "./notes.js";
+import { uploadRequest } from "./upload-file.js";
 // "Scroll through the whole list" asks for the whole way down, like
 // "scroll to the bottom", even though it names no end of the page.
 export function wholePageScroll(text) {
@@ -355,12 +356,12 @@ const REQUIRED_OPERATIONS = [
   [/\b(?:screenshots?|screen\s*shots?|screen\s*captures?)\b/i, ["screenshot"]],
   [/\b(?:right[\s-]?click|context[\s-]?menu)\b/i, ["right_click"]],
   [/\b(?:(?<!right[\s-]?)click|tap|press|follow|switch|search|log\s*in|sign\s*in|add|remove|delete|submit|save|send|download|upload|toggle|close|dismiss)\b/i,
-    ["click", "press", "switch_tab", "fill", "select", "check", "uncheck", "save_image"]]
+    ["click", "press", "switch_tab", "fill", "select", "check", "uncheck", "save_image", "upload"]]
 ];
 
 const CHANGE_OPERATIONS = new Set([
   "fill", "select", "check", "uncheck", "click", "press", "set_range", "drag",
-  "right_click", "save_image"
+  "right_click", "save_image", "upload"
 ]);
 
 /**
@@ -604,6 +605,20 @@ export function verifyDirectCompletion({
     return fail("No image has been saved to disk yet.");
   }
 
+  // "Upload the PDF" is done only when the browser holds that exact file: the
+  // field was read back after the file was chosen, or the page now shows its
+  // name. The model's word is never evidence.
+  const uploadAsked = uploadRequest(instruction);
+  const uploadWanted = Boolean(uploadAsked?.fileName && !uploadAsked.unsupported);
+  const fileUploaded = record("file_uploaded", !uploadWanted || history.some(entry =>
+    entry?.decision?.operation === "upload" &&
+    entry.execution?.verified === true &&
+    entry.execution?.upload?.fileName === uploadAsked.fileName));
+  relevant("file_uploaded", uploadWanted);
+  if (!fileUploaded) {
+    return fail("The PDF has not been attached in the browser yet.");
+  }
+
   // ---- Positive evidence --------------------------------------------------
   const { positive } = splitInstruction(instruction);
   const page = pageCorpus(observation);
@@ -629,6 +644,7 @@ export function verifyDirectCompletion({
   // Closing a tab is proven by the browser's tabs (tab_operations_evidenced),
   // not by the word "close" appearing on a page.
   const words = tokens(splitInstruction(withoutWholeScrollClause(navigationPartOf(withoutNoteClauses(withoutTabClose(instruction))))).positive);
+  const uploadFileWords = new Set(uploadWanted ? tokens(uploadAsked.fileName) : []);
   const missingWords = [...new Set(words.filter((word, index) => {
     if (NON_EVIDENCE_WORDS.has(word)) return false;
     // What kind of file was asked for is proven by the saved file itself,
@@ -643,6 +659,8 @@ export function verifyDirectCompletion({
     // Where to scroll to is a position, not page content. It is proven by
     // the browser's own scroll position, checked above.
     if (scrollEdge && /^(?:bottom|top|end|beginning|start|footer)$/.test(word)) return false;
+    // The words of the file's own name are proven by the upload evidence above.
+    if (uploadWanted && uploadFileWords.has(word)) return false;
     // "3 times" is a count of actions, not page content.
     if (/^\d+$/.test(word) && /^times?$/.test(words[index + 1] ?? "")) return false;
     return !evidenceWords.has(stem(word));
@@ -735,7 +753,7 @@ export function verifyDirectCompletion({
   // searched the web and the page it opened is about X by its own address,
   // title or headings. Only that search is treated as done; every other
   // requested change still needs its own verified action.
-  const changeText = withoutNoteClauses(withoutTabClose(arrivedByDiscovery === true
+  const changeTextWithChooser = withoutNoteClauses(withoutTabClose(arrivedByDiscovery === true
     ? positive.replace(
         /\bsearch(?:\s+(?:for|up))?\s+((?:(?!\b(?:and|then)\b|[,.;:])[\s\S]){1,60})/gi,
         (clause, subject) => {
@@ -746,6 +764,12 @@ export function verifyDirectCompletion({
             ? " " : clause;
         })
     : positive));
+  // In an upload request "choose file" / "browse" names the file control the
+  // PDF goes into; it is not a choice among options to be made.
+  const changeText = uploadRequest(instruction)?.fileName
+    ? changeTextWithChooser.replace(
+        /\b(?:choose|select|pick|browse(?:\s+for)?|attach|add)\s+(?:a\s+|the\s+|your\s+)?files?\b/gi, " ")
+    : changeTextWithChooser;
 
   // A page the task asks to open in a new tab needs the tab opened by a
   // verified action, on the site named; a tab it asks to close needs a verified

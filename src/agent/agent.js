@@ -43,6 +43,7 @@ import {
 import { readPageMessages, newMessages, cleanMessage } from "./login-outcome.js";
 import { saveScreenshot } from "../executor/screenshot-save.js";
 import { screenshotRequest, keyPressesOwed, wholePageScroll } from "./direct-instruction.js";
+import { uploadRequest, resolveUploadFile } from "./upload-file.js";
 import { normalizedKey } from "./instruction-steps.js";
 import { decideNextAction, isSensitiveField } from "./local-reasoner.js";
 import { createFormFastPathSession, proposeFormBatch, proposeGroundedFormBatch, eligibleForFormFastPath, validateFormBatch } from "./form-fast-path.js";
@@ -117,6 +118,8 @@ export async function runAgent(
     // to scroll and then tell what was seen (see text-collector.js).
     textCollector = null,
     mediaDirectory = null,
+    // The private folder a PDF to upload is read from (see upload-file.js).
+    uploadDirectory = null,
     desiredStateGuard = false,
     deterministicFormPlanning = false,
     maxSteps = MAX_STEPS,
@@ -145,6 +148,11 @@ export async function runAgent(
   // Direct-instruction mode: no structured goal exists. The original
   // instruction is the only intent; completion is checked separately.
   const directMode = isDirectInstructionGoal(goal);
+  // The PDF the person named for an upload step, read from the uploads folder
+  // when first needed. The model only chooses the control.
+  const uploadAsked = directMode ? uploadRequest(originalInstruction) : null;
+  let uploadFile = null;
+  let uploadFailures = 0;
   let directCompletionRejections = 0;
   // Set when the planner repeats an action the browser showed to be
   // ineffective: it has nothing new to offer, so completion is checked next.
@@ -1908,6 +1916,23 @@ export async function runAgent(
       throw new Error("Model selected a non-editable element.");
     }
 
+    if (decision.operation === "upload") {
+      try {
+        if (!uploadAsked?.fileName || uploadAsked.unsupported) {
+          throw new Error("UPLOAD_FILE_UNAVAILABLE: the request names no PDF.");
+        }
+        uploadFile ??= await resolveUploadFile(uploadAsked.fileName, uploadDirectory);
+      } catch (error) {
+        rejectedActions.push(decision);
+        console.log("Upload not possible:", String(error?.message ?? error).slice(0, 160));
+        emitAgentEvent("action_failed", {
+          operation: "upload", ref: decision.ref,
+          reason: "upload_file_unavailable", url: page.url()
+        });
+        continue;
+      }
+    }
+
 
 
     // Placed before the attempt is recorded: the submit has not happened yet,
@@ -2546,7 +2571,8 @@ export async function runAgent(
               result = await executeAction(page, decision, {
                 approval: actionApproval,
                 loginRequested: verifiedLoginSubmit,
-                mediaDirectory
+                mediaDirectory,
+                uploadFile
               });
 
 
@@ -2625,6 +2651,34 @@ export async function runAgent(
             previousUrl:urlBeforeAction, urlAfter:page.url()
           },
           progress: { classification:'action_blocked', goalCompleted:false }
+        });
+        continue;
+      }
+      // A PDF that could not be attached is a failed action the planner can
+      // see, not a crash. A second failure is left to the normal stop rules.
+      if (
+        error?.code === 'UPLOAD_FAILED' &&
+        decision.operation === 'upload' &&
+        uploadFailures < 2
+      ) {
+        uploadFailures += 1;
+        stagnationRecovery.remember(observation, element, decision);
+        console.log('PDF not attached:', String(error.message).slice(0, 160));
+        emitAgentEvent('action_failed', {
+          operation: 'upload', ref: decision.ref,
+          reason: 'upload_failed', url: page.url()
+        });
+        history.push({
+          step,
+          targetLabel: element?.label ?? '',
+          decision: { ref: decision.ref, operation: 'upload', value: '' },
+          execution: {
+            operation: 'upload', executionCompleted: false,
+            verified: false, errorCode: 'UPLOAD_FAILED',
+            errorDetail: String(error.message).replace(/^UPLOAD_FAILED:\s*/, '').slice(0, 160),
+            previousUrl: urlBeforeAction, urlAfter: page.url()
+          },
+          progress: { classification: 'action_blocked', goalCompleted: false }
         });
         continue;
       }

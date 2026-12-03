@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { resolveElement } from "../observer/dom-observer.js";
 import {
   inspectLiveTarget,
@@ -17,13 +19,13 @@ const SUPPORTED_ACTIONS = new Set([
   "select",
   "check",
   "uncheck",
-  "press", "right_click", "drag", "set_range", "hover", "save_image"
+  "press", "right_click", "drag", "set_range", "hover", "save_image", "upload"
 ]);
 
 export async function executeAction(
   page,
   action,
-  { approval = null, preflightOnly = false, loginRequested = false, mediaDirectory = null } = {}
+  { approval = null, preflightOnly = false, loginRequested = false, mediaDirectory = null, uploadFile = null } = {}
 ) {
   const { ref, operation, value } = action;
 
@@ -453,11 +455,53 @@ export async function executeAction(
   page.on("dialog", onNativeDialog);
   let dragBefore = null;
   let savedImage = null;
+  let uploaded = null;
   try {
   switch (operation) {
     case "save_image":
       savedImage = await saveImage(page, handle, mediaDirectory);
       break;
+    case "upload": {
+      // The person's PDF, chosen by name in the instruction and checked before
+      // the run. Nothing else is ever offered to a file chooser.
+      const refuse = detail => {
+        const error = new Error("UPLOAD_FAILED: " + detail);
+        error.code = "UPLOAD_FAILED";
+        return error;
+      };
+      if (!uploadFile || typeof uploadFile.path !== "string" || !uploadFile.sha256) {
+        throw refuse("no PDF was chosen for this upload.");
+      }
+      const onDisk = await readFile(uploadFile.path).catch(() => null);
+      if (!onDisk || createHash("sha256").update(onDisk).digest("hex") !== uploadFile.sha256) {
+        throw refuse("the PDF is gone or has changed since the run began.");
+      }
+      // Listen BEFORE the click: the chooser opens as the click lands.
+      const chooserOpened = page.waitForEvent("filechooser", { timeout: 5000 }).catch(() => null);
+      try {
+        await handle.click({ timeout: 3500 });
+      } catch (error) {
+        await chooserOpened;
+        throw refuse("the control could not be clicked (" +
+          String(error?.message ?? "error").split("\n")[0].slice(0, 80) + ").");
+      }
+      const chooser = await chooserOpened;
+      if (!chooser) throw refuse("the control did not open a file chooser.");
+      await chooser.setFiles(uploadFile.path);
+      // What the browser holds now, read back from the field itself.
+      const held = await chooser.element().evaluate(
+        (input, expected) => input.files?.length === 1 &&
+          input.files[0].name === expected.name && input.files[0].size === expected.bytes,
+        { name: uploadFile.fileName, bytes: uploadFile.bytes }
+      ).catch(() => false);
+      await page.waitForTimeout(400);
+      const shown = await page.evaluate(
+        name => (document.body?.innerText ?? "").includes(name), uploadFile.fileName
+      ).catch(() => false);
+      uploaded = { fileName: uploadFile.fileName, bytes: uploadFile.bytes,
+        sha256: uploadFile.sha256, held, shown };
+      break;
+    }
     case "hover":
       // A real pointer hover reveals CSS/JS menus without activating clicks.
       await handle.hover({ timeout: 3500 });
@@ -666,6 +710,11 @@ export async function executeAction(
       );
   } else if (operation === "set_range") {
     result.verified = await handle.inputValue().catch(() => null) === value;
+  } else if (operation === "upload") {
+    // Verified from the browser: the field holds exactly this file, or the page
+    // now shows its name (a site that takes the file at once removes the field).
+    result.verified = uploaded?.held === true || uploaded?.shown === true;
+    result.upload = uploaded;
   } else if (operation === "save_image") {
     // saveImage read the file back and compared size and hash.
     result.verified = savedImage?.verified === true;
