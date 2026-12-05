@@ -155,6 +155,17 @@ export function namedClickTarget(text) {
   return name;
 }
 
+// "Hover over the Support menu and click the Contact desk link" -> "contact desk".
+// The last part of a request that has an earlier part, when that last part is a
+// plainly named click and the earlier part has no click of its own (a run of
+// clicks has its own ordered check). Only a proposal: the verifier decides.
+export function finalNamedClickTarget(text) {
+  const parts = String(text ?? "").trim().split(/\s*,?\s*\b(?:and\s+then|then|and)\b\s+/i);
+  if (parts.length < 2) return null;
+  if (/\b(?:click|press|tap|select)\b/i.test(parts.slice(0, -1).join(" "))) return null;
+  return namedClickTarget(parts[parts.length - 1]);
+}
+
 function pictureClickLimit(task) {
   if (asksForImageFile(task)) return 0;
   if (!/\b(?:images?|pictures?|photos?|pics?|thumbnails?|avatars?)\b(?!\s+(?:gallery|galleries|page|pages|link|links|tab|tabs|folder|menu|search|library|viewer|button|section|carousel|slider)\b)/i.test(task) ||
@@ -486,6 +497,17 @@ export async function decideNextAction(
     lastEntry.execution?.executionCompleted === true &&
     !lastEntry.execution?.errorCode &&
     normalizedControlName(lastEntry.targetLabel) === namedTarget;
+  // "Hover over the Support menu and click the Contact desk link": the last step
+  // is a plainly named click and it was just made. The planner was found to click
+  // another link afterwards and leave the page it had reached. The completion
+  // verifier still decides whether the earlier part (the hover) was done.
+  const finalClickTarget = directMode ? finalNamedClickTarget(withoutOpening) : null;
+  const finalClickDone = finalClickTarget !== null &&
+    rejectedCompletions.length === 0 &&
+    lastEntry?.decision?.operation === "click" &&
+    lastEntry.execution?.executionCompleted === true &&
+    !lastEntry.execution?.errorCode &&
+    normalizedControlName(lastEntry.targetLabel) === finalClickTarget;
   // "Open <address> in a new tab": once every named address is open in a tab of
   // its own (verified by the browser), the small planner keeps switching between
   // tabs instead of answering. The completion verifier still decides.
@@ -495,7 +517,7 @@ export async function decideNextAction(
     lastEntry?.decision?.operation === "open_tab" &&
     lastEntry.execution?.executionCompleted === true &&
     lastEntry.execution?.verified !== false;
-  if (tabOpenDone || (onePart && rejectedCompletions.length === 0 &&
+  if (tabOpenDone || finalClickDone || (onePart && rejectedCompletions.length === 0 &&
       (pictureClicksDone || picturesFilesDone || screenshotDone || namedClickDone))) {
     return { ref: "", operation: "done", value: "" };
   }

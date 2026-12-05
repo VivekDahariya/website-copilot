@@ -51,7 +51,11 @@ try {
     : count('click') === 0 ? {ref: el('Contact desk').ref, operation: 'click', value: ''}
     : null;
   {
-    const {result, path} = await run('/controls/menu', hoverInstruction, (payload, {el, count}) =>
+    // The wording "... and click the Contact desk link" now ends the run at once after that click
+    // (tests/test-direct-instruction-finalclick.mjs), so the planner is never asked to wander. This
+    // group keeps checking the verifier itself with a wording that leaves the planner in charge.
+    const wanderInstruction = 'Hover over the Support menu, then follow the Contact desk link.';
+    const {result, path} = await run('/controls/menu', wanderInstruction, (payload, {el, count}) =>
       hoverWork(el, count) ?? (count('click') === 1
         ? {ref: el('Contact').ref, operation: 'click', value: ''}
         : {ref: '', operation: 'done', value: 'Contact'}), async () => null);
